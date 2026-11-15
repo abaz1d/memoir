@@ -1,0 +1,64 @@
+#!/bin/bash
+# Build Memoir.app  ->  ./build.sh        (build saja)
+#                       ./build.sh run    (build lalu jalankan)
+set -euo pipefail
+cd "$(dirname "$0")"
+
+swift build -c release
+BIN="$(swift build -c release --show-bin-path)/Memoir"
+APP="build/Memoir.app"
+
+pkill -x Memoir 2>/dev/null || true
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$BIN" "$APP/Contents/MacOS/Memoir"
+cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp Resources/StatusIcon.png "$APP/Contents/Resources/StatusIcon.png"
+
+# Pakai sertifikat Apple (Developer ID / Apple Development) bila tersedia supaya izin
+# Screen Recording/Mic tetap bertahan antar build di TCC macOS; fallback ke sertifikat lokal.
+ensure_identity() {
+  local apple_id
+  apple_id="$(security find-identity -v -p codesigning 2>/dev/null | sed -nE 's/.*"((Developer ID Application|Apple Development):[^"]*)".*/\1/p' | head -n 1)"
+  if [[ -n "$apple_id" ]]; then
+    echo "$apple_id"; return
+  fi
+  local name="Memoir Dev"
+  if security find-identity -v -p codesigning 2>/dev/null | grep -q "\"$name\""; then
+    echo "$name"; return
+  fi
+  echo "Membuat sertifikat code-signing lokal '$name' (sekali saja)..." >&2
+  local tmp; tmp="$(mktemp -d)"
+  cat > "$tmp/o.cnf" <<CNF
+[req]
+distinguished_name=dn
+x509_extensions=ext
+prompt=no
+[dn]
+CN=$name
+[ext]
+keyUsage=critical,digitalSignature
+extendedKeyUsage=critical,codeSigning
+CNF
+  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -config "$tmp/o.cnf" \
+    -keyout "$tmp/k.pem" -out "$tmp/c.pem" >/dev/null 2>&1
+  /usr/bin/openssl pkcs12 -export -inkey "$tmp/k.pem" -in "$tmp/c.pem" \
+    -out "$tmp/m.p12" -passout pass:memoir >/dev/null 2>&1
+  security import "$tmp/m.p12" -k "$HOME/Library/Keychains/login.keychain-db" \
+    -P memoir -T /usr/bin/codesign >/dev/null
+  security add-trusted-cert -r trustRoot -p codeSign \
+    -k "$HOME/Library/Keychains/login.keychain-db" "$tmp/c.pem" >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+  echo "$name"
+}
+
+SIGN_ID="${MEMOIR_SIGN_ID:-$(ensure_identity || echo -)}"
+echo "Sign dengan: $SIGN_ID"
+codesign --force --sign "$SIGN_ID" "$APP" || {
+  echo "Sign dengan '$SIGN_ID' gagal, pakai ad-hoc." >&2
+  codesign --force --sign - "$APP"
+}
+
+echo "OK -> $APP"
+if [[ "${1:-}" == "run" ]]; then open "$APP"; fi

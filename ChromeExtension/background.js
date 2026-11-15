@@ -1,0 +1,409 @@
+// Memoir Bridge — service worker.
+//
+// Alur:
+//   1. Tersambung ke aplikasi Memoir lewat native messaging (host "local.memoir.bridge").
+//   2. Mengirim daftar tab setiap kali ada perubahan.
+//   3. Memoir minta rekam tab X  -> tab X diaktifkan, ikon Memoir berkedip oranye.
+//   4. Anda klik ikon lalu "Rekam" -> offscreen document merekam tab X.
+//      (Chrome hanya mengizinkan rekam tab dari klik Anda sendiri pada ikon ekstensi; popup yang
+//       dibuka otomatis tidak dihitung, jadi popup tidak lagi dibuka otomatis.)
+//   5. Potongan rekaman (1 detik) dikirim langsung ke Memoir, yang menyimpannya ke ~/Movies/Memoir.
+
+const HOST = 'local.memoir.bridge';
+const OFFSCREEN_URL = 'offscreen.html';
+
+let port = null;
+let appConnected = false; // aplikasi Memoir sedang berjalan & tersambung
+let pending = null;       // { requestId, tabId, windowId, title, url, favIconUrl, audioOnly, maxHeight }
+let active = null;        // { requestId, tabId, title, url, favIconUrl, startedAt, audioOnly }
+let lastError = null;     // alasan terakhir sambungan gagal / putus
+
+// Service worker bisa ditidurkan Chrome. Simpan pending/active di storage.session supaya
+// tetap ada saat ia bangun lagi (dipulihkan di bagian Startup).
+function saveState() {
+  chrome.storage.session.set({ pending, active }).catch(() => {});
+}
+
+// ---------- Sambungan ke Memoir ----------
+
+function connect() {
+  if (port) return;
+  let p;
+  try {
+    p = chrome.runtime.connectNative(HOST);
+  } catch (e) {
+    console.warn('[Memoir] connectNative gagal:', e);
+    return;
+  }
+  port = p;
+  p.onMessage.addListener(onHostMessage);
+  p.onDisconnect.addListener(() => {
+    const err = chrome.runtime.lastError?.message;
+    if (err) console.warn('[Memoir] bridge terputus:', err);
+    if (port !== p) return; // sambungan lama yang sengaja diputus
+    port = null;
+    lastError = err || 'Sambungan ke Memoir terputus.';
+    onAppGone();
+  });
+  updateBadge();
+}
+
+function send(msg) {
+  if (!port) return;
+  try {
+    port.postMessage(msg);
+  } catch (e) {
+    console.warn('[Memoir] gagal kirim:', e);
+  }
+}
+
+function onAppGone() {
+  appConnected = false;
+  pending = null;
+  // Tanpa Memoir, rekaman tidak punya tempat disimpan: hentikan.
+  if (active) stopRecorder();
+  updateBadge();
+}
+
+function onHostMessage(msg) {
+  switch (msg?.type) {
+    case 'app': // dikirim relay saat aplikasi Memoir tersambung / terputus
+      if (msg.connected) {
+        appConnected = true;
+        lastError = null;
+        send({ type: 'hello', browser: browserName(), version: chrome.runtime.getManifest().version });
+        sendTabs();
+        updateBadge();
+      } else {
+        onAppGone();
+      }
+      break;
+    case 'getTabs':
+      appConnected = true;
+      lastError = null;
+      sendTabs();
+      updateBadge();
+      break;
+    case 'capture':
+      requestCapture(msg.tabId, msg.requestId, !!msg.audioOnly, msg.maxHeight || 1080);
+      break;
+    case 'cancel':
+      if (pending?.requestId === msg.requestId) {
+        pending = null;
+        updateBadge();
+      } else if (active?.requestId === msg.requestId) {
+        stopRecorder(); // Memoir sudah membatalkan; jangan biarkan tab terus direkam
+      }
+      break;
+    case 'pause':
+    case 'resume':
+      if (active?.requestId === msg.requestId) {
+        chrome.runtime.sendMessage({ target: 'offscreen', type: msg.type }).catch(() => {});
+      }
+      break;
+    case 'stop':
+      if (active?.requestId === msg.requestId) {
+        stopRecorder();
+      } else if (pending?.requestId === msg.requestId) {
+        pending = null;
+        updateBadge();
+        send({ type: 'status', requestId: msg.requestId, state: 'cancelled' });
+      }
+      break;
+  }
+}
+
+function browserName() {
+  const brands = navigator.userAgentData?.brands?.map((b) => b.brand) || [];
+  return brands.find((b) => !/not.?a.?brand|chromium/i.test(b)) || 'Chromium';
+}
+
+/** Putus lalu sambung ulang; tunggu sampai aplikasi Memoir menjawab (maks. 3 detik). */
+async function reconnect() {
+  if (port) {
+    const old = port;
+    port = null;
+    appConnected = false;
+    try {
+      old.disconnect();
+    } catch {}
+  }
+  lastError = null;
+  connect();
+  for (let i = 0; i < 30 && port && !appConnected; i++) await sleep(100);
+  updateBadge();
+  const connected = !!port && appConnected;
+  if (!connected && port && !lastError) {
+    lastError = 'Penghubung Memoir berjalan, tapi aplikasi Memoir tidak menjawab. Pastikan Memoir sedang berjalan.';
+  }
+  return { connected, error: connected ? null : lastError };
+}
+
+// ---------- Daftar tab ----------
+
+let tabsTimer = null;
+
+function scheduleTabs() {
+  clearTimeout(tabsTimer);
+  tabsTimer = setTimeout(sendTabs, 250);
+}
+
+async function sendTabs() {
+  if (!port) return;
+  const tabs = await chrome.tabs.query({});
+  send({
+    type: 'tabs',
+    tabs: tabs
+      .filter((t) => typeof t.id === 'number' && t.id >= 0)
+      .map((t) => ({
+        id: t.id,
+        windowId: t.windowId,
+        index: t.index,
+        title: t.title || t.url || 'Tab',
+        url: t.url || '',
+        active: !!t.active,
+        audible: !!t.audible,
+        // Hanya favicon http(s); data: URL bisa sangat besar.
+        favIconUrl: /^https?:/.test(t.favIconUrl || '') && t.favIconUrl.length < 2000 ? t.favIconUrl : '',
+      })),
+  });
+}
+
+chrome.tabs.onCreated.addListener(scheduleTabs);
+chrome.tabs.onActivated.addListener(scheduleTabs);
+chrome.tabs.onMoved.addListener(scheduleTabs);
+chrome.tabs.onAttached.addListener(scheduleTabs);
+chrome.tabs.onDetached.addListener(scheduleTabs);
+chrome.tabs.onUpdated.addListener((_id, info) => {
+  if ('title' in info || 'url' in info || 'audible' in info || 'favIconUrl' in info || info.status === 'complete') {
+    scheduleTabs();
+  }
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (pending?.tabId === tabId) {
+    send({ type: 'status', requestId: pending.requestId, state: 'error', message: 'Tab ditutup sebelum dikonfirmasi.' });
+    pending = null;
+    updateBadge();
+  }
+  scheduleTabs();
+});
+
+// ---------- Permintaan rekam dari Memoir ----------
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function requestCapture(tabId, requestId, audioOnly, maxHeight) {
+  const fail = (message) => send({ type: 'status', requestId, state: 'error', message });
+  if (active) return fail('Masih ada tab lain yang sedang direkam.');
+
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch {
+    return fail('Tab sudah ditutup.');
+  }
+  pending = {
+    requestId,
+    tabId,
+    windowId: tab.windowId,
+    title: tab.title || tab.url || 'Tab',
+    url: tab.url || '',
+    favIconUrl: tab.favIconUrl || '',
+    audioOnly,
+    maxHeight,
+  };
+  updateBadge();
+
+  try {
+    await chrome.tabs.update(tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+  } catch (e) {
+    console.warn('[Memoir] gagal mengaktifkan tab:', e);
+  }
+
+  if (pending?.requestId !== requestId) return; // keburu dibatalkan
+  send({ type: 'status', requestId, state: 'confirm', needsIconClick: true });
+}
+
+async function confirmCapture() {
+  const p = pending;
+  if (!p) return { ok: false, error: 'Tidak ada permintaan rekam dari Memoir.' };
+  try {
+    const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: p.tabId });
+    await ensureOffscreen();
+    const res = await chrome.runtime.sendMessage({
+      target: 'offscreen',
+      type: 'start',
+      streamId,
+      requestId: p.requestId,
+      audioOnly: p.audioOnly,
+      maxHeight: p.maxHeight,
+    });
+    if (!res?.ok) throw new Error(res?.error || 'Gagal mulai merekam.');
+    pending = null;
+    active = {
+      requestId: p.requestId,
+      tabId: p.tabId,
+      title: p.title,
+      url: p.url,
+      favIconUrl: p.favIconUrl,
+      audioOnly: p.audioOnly,
+      startedAt: Date.now(),
+    };
+    updateBadge();
+    send({ type: 'status', requestId: p.requestId, state: 'recording', mime: res.mime });
+    return { ok: true };
+  } catch (e) {
+    const message = e?.message || String(e);
+    // Chrome hanya mengizinkan rekam tab setelah ikon ekstensi diklik langsung oleh Anda.
+    if (/invoked|activeTab/i.test(message)) {
+      send({ type: 'status', requestId: p.requestId, state: 'confirm', needsIconClick: true });
+      return { ok: false, needsIconClick: true, error: message };
+    }
+    pending = null;
+    updateBadge();
+    await closeOffscreen();
+    send({ type: 'status', requestId: p.requestId, state: 'error', message });
+    return { ok: false, error: message };
+  }
+}
+
+function cancelPending() {
+  if (!pending) return;
+  send({ type: 'status', requestId: pending.requestId, state: 'cancelled' });
+  pending = null;
+  updateBadge();
+}
+
+function stopRecorder() {
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop' }).catch(() => {});
+}
+
+// ---------- Offscreen document ----------
+
+async function hasOffscreen() {
+  const contexts = await chrome.runtime.getContexts({
+    contextTypes: ['OFFSCREEN_DOCUMENT'],
+    documentUrls: [chrome.runtime.getURL(OFFSCREEN_URL)],
+  });
+  return contexts.length > 0;
+}
+
+async function ensureOffscreen() {
+  if (await hasOffscreen()) return;
+  await chrome.offscreen.createDocument({
+    url: OFFSCREEN_URL,
+    reasons: ['USER_MEDIA'],
+    justification: 'Merekam video dan audio tab dengan MediaRecorder.',
+  });
+}
+
+async function closeOffscreen() {
+  try {
+    if (await hasOffscreen()) await chrome.offscreen.closeDocument();
+  } catch (e) {
+    console.warn('[Memoir] closeOffscreen:', e);
+  }
+}
+
+// ---------- Pesan dari popup & offscreen ----------
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.target !== 'background') return;
+  switch (msg.type) {
+    case 'popupState':
+      sendResponse({ connected: !!port && appConnected, pending, active, error: lastError, id: chrome.runtime.id });
+
+      return;
+    case 'reconnect':
+      reconnect().then(sendResponse);
+      return true;
+    case 'confirm':
+      confirmCapture().then(sendResponse);
+      return true; // jawaban async
+    case 'cancel':
+      cancelPending();
+      sendResponse({ ok: true });
+      return;
+    case 'stop':
+      stopRecorder();
+      sendResponse({ ok: true });
+      return;
+    // Diteruskan tanpa syarat: Memoir sendiri mencocokkan requestId. Dulu potongan dibuang bila
+    // state di sini hilang (service worker sempat tidur) -> "Rekaman kosong".
+    case 'preview':
+    case 'level':
+      send({ type: msg.type, requestId: msg.requestId, data: msg.data, value: msg.value });
+      return;
+    case 'chunk':
+      send({ type: 'chunk', requestId: msg.requestId, seq: msg.seq, data: msg.data });
+      return;
+    case 'done':
+      // Selalu teruskan ke Memoir, supaya notch pasti kembali normal walau state di sini hilang.
+      send({ type: 'done', requestId: msg.requestId, mime: msg.mime, error: msg.error });
+      if (active?.requestId === msg.requestId) active = null;
+      updateBadge();
+      closeOffscreen();
+      return;
+  }
+});
+
+// ---------- Badge ----------
+
+let blinkTimer = null;
+
+function updateBadge() {
+  saveState();
+  let text = ' ';
+  let color = '#1e8e3e'; // hijau: terhubung ke Memoir
+  let title = 'Memoir: terhubung';
+  if (active) {
+    text = 'REC';
+    color = '#d93025';
+    title = `Memoir: merekam "${active.title}"`;
+  } else if (pending) {
+    text = '?';
+    color = '#f29900';
+    title = 'Memoir: klik di sini untuk mulai merekam tab ini';
+  } else if (!port || !appConnected) {
+    text = '!';
+    color = '#5f6368';
+    title = 'Memoir: aplikasi Memoir belum terhubung';
+  }
+  chrome.action.setBadgeText({ text });
+  chrome.action.setBadgeBackgroundColor({ color });
+  chrome.action.setTitle({ title });
+
+  // Saat menunggu konfirmasi, badge berkedip supaya mudah ditemukan.
+  if (pending && !blinkTimer) {
+    let on = true;
+    blinkTimer = setInterval(() => {
+      on = !on;
+      chrome.action.setBadgeBackgroundColor({ color: on ? '#f29900' : '#fbbc04' });
+      chrome.action.setBadgeText({ text: on ? '?' : '!' });
+    }, 600);
+  } else if (!pending && blinkTimer) {
+    clearInterval(blinkTimer);
+    blinkTimer = null;
+  }
+}
+
+// ---------- Startup ----------
+
+// Pulihkan state bila service worker baru bangun.
+chrome.storage.session
+  .get(['pending', 'active'])
+  .then((saved) => {
+    if (!pending && saved.pending) pending = saved.pending;
+    if (!active && saved.active) active = saved.active;
+    updateBadge();
+  })
+  .catch(() => {});
+
+chrome.runtime.onStartup.addListener(connect);
+chrome.runtime.onInstalled.addListener(connect);
+chrome.alarms.create('memoir-connect', { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'memoir-connect') connect();
+});
+connect();

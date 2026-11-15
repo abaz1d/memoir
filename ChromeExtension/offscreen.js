@@ -1,0 +1,203 @@
+// Offscreen document: tempat MediaRecorder berjalan (service worker tidak punya akses media).
+// Rekaman dipotong per detik dan tiap potongan langsung dikirim ke Memoir lewat background,
+// jadi tidak menumpuk di memori. Untuk rekaman video, gambar kecil (PiP) dikirim 2x per detik.
+
+// MP4 (H.264 + AAC) dicoba dulu supaya Memoir bisa menggabungkannya dengan mic.
+const VIDEO_MIMES = [
+  'video/mp4;codecs=avc1.640028,mp4a.40.2',
+  'video/mp4;codecs=avc1,mp4a.40.2',
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm',
+];
+const AUDIO_MIMES = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
+
+// Preview untuk PiP di notch: kecil & terkompres supaya ringan.
+const PREVIEW_WIDTH = 320;
+const PREVIEW_QUALITY = 0.5;
+const PREVIEW_INTERVAL_MS = 500;
+const LEVEL_INTERVAL_MS = 120;
+
+/** Resolusi rekaman (tinggi maksimum) -> lebar maksimum & bitrate. */
+const RESOLUTIONS = {
+  2160: { width: 3840, bitrate: 8_000_000 },
+  1080: { width: 1920, bitrate: 4_000_000 },
+  720: { width: 1280, bitrate: 2_500_000 },
+};
+
+let recorder = null;
+let stream = null;
+let audioCtx = null;
+let previewTimer = null;
+let previewVideo = null;
+let levelTimer = null;
+let levelTick = null; // fungsi pengukur level, dipakai lagi saat lanjut dari jeda
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.target !== 'offscreen') return;
+  if (msg.type === 'start') {
+    start(msg.streamId, msg.requestId, !!msg.audioOnly, msg.maxHeight).then(
+      (mime) => sendResponse({ ok: true, mime }),
+      (e) => sendResponse({ ok: false, error: e?.message || String(e) }),
+    );
+    return true; // jawaban async
+  }
+  if (msg.type === 'stop') stop();
+  // Jeda dari notch Memoir: bagian yang dijeda tidak masuk ke rekaman.
+  // Saat dijeda, level suara tidak dikirim (gelombang di notch juga diam).
+  if (msg.type === 'pause' && recorder?.state === 'recording') {
+    recorder.pause();
+    stopLevelLoop();
+  }
+  if (msg.type === 'resume' && recorder?.state === 'paused') {
+    recorder.resume();
+    startLevelLoop();
+  }
+});
+
+async function start(streamId, requestId, audioOnly, maxHeight) {
+  if (recorder) throw new Error('Masih ada rekaman yang berjalan.');
+
+  const constraints = {
+    audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },
+  };
+  const height = RESOLUTIONS[maxHeight] ? maxHeight : 1080;
+  const res = RESOLUTIONS[height];
+  if (!audioOnly) {
+    constraints.video = {
+      mandatory: {
+        chromeMediaSource: 'tab',
+        chromeMediaSourceId: streamId,
+        maxWidth: res.width,
+        maxHeight: height,
+        maxFrameRate: 30,
+      },
+    };
+  }
+  stream = await navigator.mediaDevices.getUserMedia(constraints);
+
+  // Chrome membisukan tab yang sedang direkam. Putar ulang audionya supaya meeting tetap terdengar.
+  audioCtx = new AudioContext();
+  const source = audioCtx.createMediaStreamSource(stream);
+  source.connect(audioCtx.destination);
+  startLevel(source, requestId);
+
+  const mimeType = (audioOnly ? AUDIO_MIMES : VIDEO_MIMES).find((t) => MediaRecorder.isTypeSupported(t));
+  const rec = new MediaRecorder(stream, {
+    mimeType,
+    videoBitsPerSecond: audioOnly ? undefined : res.bitrate,
+    audioBitsPerSecond: 128_000,
+  });
+  const mime = rec.mimeType || mimeType || (audioOnly ? 'audio/webm' : 'video/webm');
+
+  // Kirim potongan berurutan.
+  let seq = 0;
+  let chain = Promise.resolve();
+  rec.ondataavailable = (e) => {
+    if (!e.data || e.data.size === 0) return;
+    const n = seq++;
+    const blob = e.data;
+    chain = chain
+      .then(async () => {
+        const data = await toBase64(blob);
+        await chrome.runtime.sendMessage({ target: 'background', type: 'chunk', requestId, seq: n, data });
+      })
+      .catch((err) => console.error('[Memoir] chunk', err));
+  };
+  rec.onstop = () => {
+    cleanup();
+    chain = chain
+      .then(() => chrome.runtime.sendMessage({ target: 'background', type: 'done', requestId, mime }))
+      .catch((err) => console.error('[Memoir] done', err));
+  };
+
+  // Tab ditutup -> stream berakhir -> rekaman disimpan.
+  stream.getTracks().forEach((t) => t.addEventListener('ended', stop));
+
+  recorder = rec;
+  rec.start(1000);
+  if (!audioOnly) startPreview(requestId);
+  return mime;
+}
+
+/** Level suara tab (0...1, skala dB) untuk gelombang di notch Memoir. */
+function startLevel(source, requestId) {
+  const analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 1024;
+  source.connect(analyser);
+  const buffer = new Float32Array(analyser.fftSize);
+  levelTick = () => {
+    analyser.getFloatTimeDomainData(buffer);
+    let sum = 0;
+    for (const v of buffer) sum += v * v;
+    const rms = Math.sqrt(sum / buffer.length);
+    const db = rms > 0 ? 20 * Math.log10(rms) : -100;
+    const value = Math.min(Math.max((db + 50) / 50, 0), 1);
+    chrome.runtime.sendMessage({ target: 'background', type: 'level', requestId, value }).catch(() => {});
+  };
+  startLevelLoop();
+}
+
+function startLevelLoop() {
+  if (levelTimer || !levelTick) return;
+  levelTimer = setInterval(levelTick, LEVEL_INTERVAL_MS);
+}
+
+function stopLevelLoop() {
+  clearInterval(levelTimer);
+  levelTimer = null;
+}
+
+/** Gambar kecil tab untuk PiP di notch Memoir. */
+function startPreview(requestId) {
+  previewVideo = document.createElement('video');
+  previewVideo.muted = true;
+  previewVideo.srcObject = new MediaStream(stream.getVideoTracks());
+  previewVideo.play().catch(() => {});
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+
+  previewTimer = setInterval(() => {
+    const v = previewVideo;
+    if (!v || !v.videoWidth) return;
+    canvas.width = PREVIEW_WIDTH;
+    canvas.height = Math.round((PREVIEW_WIDTH * v.videoHeight) / v.videoWidth);
+    ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL('image/jpeg', PREVIEW_QUALITY);
+    chrome.runtime
+      .sendMessage({ target: 'background', type: 'preview', requestId, data: url.slice(url.lastIndexOf(',') + 1) })
+      .catch(() => {});
+  }, PREVIEW_INTERVAL_MS);
+}
+
+function stop() {
+  if (recorder && recorder.state !== 'inactive') recorder.stop();
+}
+
+function cleanup() {
+  stopLevelLoop();
+  levelTick = null;
+  clearInterval(previewTimer);
+  previewTimer = null;
+  if (previewVideo) previewVideo.srcObject = null;
+  previewVideo = null;
+  stream?.getTracks().forEach((t) => t.stop());
+  audioCtx?.close();
+  stream = null;
+  audioCtx = null;
+  recorder = null;
+}
+
+function toBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      // Ambil setelah koma TERAKHIR: tipe MIME bisa mengandung koma
+      // ("video/mp4;codecs=avc1.640028,mp4a.40.2"), sedangkan base64 tidak pernah berisi koma.
+      const url = String(reader.result);
+      resolve(url.slice(url.lastIndexOf(',') + 1));
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}

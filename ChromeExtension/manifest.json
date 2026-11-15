@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Memoir Bridge",
+  "version": "0.3.0",
+  "description": "Penghubung Memoir: kirim daftar tab ke aplikasi Memoir dan rekam tab yang dipilih dari notch.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjvTRZvZWjs/PcfGr5a9q+57DpJT3oWdjRhNjdw4upvOKNqAQfuOOWHjeMyN8VCIKduh2GnjbDKifIVqNMZW2OZHde2fUjkSCwiMxEXTsGrIYQoIIm9z5tFR95McGaVTe7MXQPT3k2JmseTSw/d506pN7mhM0vuop5I9wDnauKCGRogcx0WsVg3EimTsIUIX4S72Hslyx9p0yOzoa+vwD3Xj17Vzp8YiI96kPrX8LlTeseCD0wXbFJSUAopl30jRycryPW2x6Zd9+5QZXY+/cb0JKnre3wmmn4eEW61K80WTtoOxe8XwYdeV8qLWb9BfB3v/xZ+vWlc1pJ3sKBiVj4QIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "nativeMessaging",
+    "tabs",
+    "activeTab",
+    "alarms",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Memoir",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
