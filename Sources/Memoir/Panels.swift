@@ -172,12 +172,27 @@ struct RecordingDetailView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                Spacer(minLength: 12)
+                if playable {
+                    SegmentedPill(options: DetailTab.allCases,
+                                  selection: $model.detailTab,
+                                  horizontalPadding: 8,
+                                  title: \.rawValue)
+                }
+                Spacer(minLength: 8)
                 MarqueeText(text: file.title, font: .system(size: 12, weight: .semibold), color: .white)
-                    .frame(maxWidth: 260)
+                    .frame(maxWidth: playable ? 150 : 240)
+                Button { model.reveal(file) } label: {
+                    Image(systemName: "folder").font(.system(size: 11))
+                        .padding(5).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Tampilkan di Finder")
             }
 
-            if playable {
+            if playable && model.detailTab == .transkrip {
+                transport
+                transcriptArea
+            } else if playable {
                 playerArea
                 transport
                 markersRow
@@ -203,6 +218,160 @@ struct RecordingDetailView: View {
             Spacer(minLength: 0)
         }
         .frame(height: 500, alignment: .top)
+        .animation(.easeOut(duration: 0.18), value: model.detailTab)
+    }
+
+    // MARK: Transkrip
+
+    /// Status pekerjaan, daftar baris (klik = lompat ke detik itu), atau ajakan membuat transkrip.
+    private var transcriptArea: some View {
+        let job = model.transcriptJobs[file.url]
+        let transcript = model.detailTranscript
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text(transcript.map { "TRANSKRIP · \($0.segments.count) BARIS" } ?? "TRANSKRIP")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.4))
+                Spacer(minLength: 0)
+                if job == nil, let transcript {
+                    if !transcript.segments.isEmpty {
+                        transcriptAction("Salin", icon: "doc.on.doc") { model.copyTranscript() }
+                        transcriptAction("Simpan .txt", icon: "square.and.arrow.down") { model.exportTranscript(file) }
+                    }
+                    transcriptAction("Ulangi", icon: "arrow.clockwise") { model.startTranscript(file.url) }
+                }
+            }
+            .frame(height: 20)
+
+            Group {
+                if let job {
+                    transcriptStatus(job)
+                } else if let transcript, !transcript.segments.isEmpty {
+                    transcriptList(transcript.segments)
+                } else {
+                    transcriptPrompt(empty: transcript != nil)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
+        }
+        .frame(maxHeight: .infinity)
+        // Mengisi sisa tinggi panel (tidak berbagi dengan Spacer di bawahnya).
+        .layoutPriority(1)
+    }
+
+    private func transcriptList(_ segments: [TranscriptSegment]) -> some View {
+        // Baris yang sedang diputar disorot dan diikuti.
+        let current = segments.lastIndex { $0.start <= model.detailTime + 0.05 }
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
+                        let on = index == current
+                        Button { model.playDetail(from: segment.start) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(Marker.format(segment.start))
+                                    .font(.system(size: 10).monospacedDigit())
+                                    .foregroundColor(on ? .green : .white.opacity(0.45))
+                                    .frame(width: 44, alignment: .leading)
+                                Text(segment.text)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.white.opacity(on ? 1 : 0.8))
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 6)
+                                .fill(on ? Color.white.opacity(0.09) : Color.clear))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id(index)
+                    }
+                }
+                .padding(4)
+            }
+            .onChange(of: current) { index in
+                guard model.detailPlaying, let index else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(index, anchor: .center) }
+            }
+        }
+    }
+
+    private func transcriptStatus(_ job: TranscriptJob) -> some View {
+        VStack(spacing: 10) {
+            switch job {
+            case .queued:
+                Image(systemName: "clock").font(.system(size: 20)).foregroundColor(.white.opacity(0.5))
+                transcriptNote("Menunggu giliran",
+                               "Paling banyak \(RecorderModel.maxTranscripts) transkrip berjalan bersamaan.")
+            case .preparing:
+                ProgressView().controlSize(.small)
+                transcriptNote("Menyiapkan…",
+                               "Pemakaian pertama mengunduh model bahasa Indonesia dari Apple (sekali saja).")
+            case .running(let progress):
+                ProgressView(value: min(max(progress, 0), 1))
+                    .progressViewStyle(.linear)
+                    .tint(.accentColor)
+                    .frame(width: 220)
+                transcriptNote("Mentranskrip… \(Int(progress * 100))%",
+                               "Berjalan di latar belakang. Notch boleh ditutup.")
+            case .failed(let reason):
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 20)).foregroundColor(.orange)
+                transcriptNote("Transkrip gagal", reason)
+            }
+            if job.isFailed {
+                transcriptPill("Coba lagi") { model.startTranscript(file.url) }
+            } else {
+                transcriptPill("Batal") { model.cancelTranscript(file.url) }
+            }
+        }
+        .padding(16)
+    }
+
+    private func transcriptPrompt(empty: Bool) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: "text.bubble").font(.system(size: 22)).foregroundColor(.white.opacity(0.5))
+            transcriptNote(empty ? "Tidak ada ucapan yang dikenali" : "Belum ada transkrip",
+                           empty ? "Suara terlalu pelan, terlalu jauh dari mic, atau bukan bahasa Indonesia."
+                                 : "Ucapan diubah jadi teks bahasa Indonesia, diproses di Mac ini tanpa internet.")
+            transcriptPill(empty ? "Coba lagi" : "Buat transkrip") { model.startTranscript(file.url) }
+        }
+        .padding(16)
+    }
+
+    private func transcriptNote(_ title: String, _ detail: String) -> some View {
+        VStack(spacing: 4) {
+            Text(title).font(.system(size: 12, weight: .medium))
+            Text(detail)
+                .font(.system(size: 10))
+                .foregroundColor(.white.opacity(0.5))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func transcriptPill(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Capsule().fill(Color.white.opacity(0.14)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func transcriptAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 10, weight: .medium))
+                .padding(.horizontal, 7).padding(.vertical, 3)
+                .background(Capsule().fill(Color.white.opacity(0.1)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     // Video: gambar; audio: ikon gelombang.

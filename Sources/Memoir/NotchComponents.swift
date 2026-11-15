@@ -179,3 +179,42 @@ struct SegmentedPill<Option: Hashable & Identifiable>: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
     }
 }
+
+/// Ikon status transkrip di kartu rekaman: belum ada, antre, menyiapkan, berjalan (cincin), gagal, selesai.
+struct TranscriptBadge: View {
+    let job: TranscriptJob?
+    let done: Bool
+
+    var body: some View {
+        ZStack {
+            if let job {
+                switch job {
+                case .queued:
+                    Image(systemName: "clock").foregroundColor(.white.opacity(0.6))
+                case .preparing:
+                    ring(0.08)
+                case .running(let progress):
+                    ring(max(progress, 0.08))
+                case .failed:
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.orange)
+                }
+            } else {
+                Image(systemName: done ? "text.bubble.fill" : "text.bubble")
+                    .foregroundColor(done ? .green : .white.opacity(0.7))
+            }
+        }
+        .font(.system(size: 11))
+        .frame(width: 14, height: 14)
+        .animation(.easeOut(duration: 0.2), value: job)
+    }
+
+    private func ring(_ progress: Double) -> some View {
+        ZStack {
+            Circle().stroke(Color.white.opacity(0.18), lineWidth: 2)
+            Circle().trim(from: 0, to: CGFloat(min(progress, 1)))
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .frame(width: 12, height: 12)
+    }
+}

@@ -105,6 +105,17 @@ final class RecorderModel: ObservableObject {
     @Published var trimBusy = false
     var detailPlayer: AVPlayer?
     var detailObserver: Any?
+
+    // Transkrip (lihat RecorderModel+Transcript): paling banyak `maxTranscripts` berjalan bersamaan.
+    static let maxTranscripts = 2
+    /// Pekerjaan transkrip per file. Tidak ada entri = tidak sedang dikerjakan.
+    @Published var transcriptJobs: [URL: TranscriptJob] = [:]
+    @Published var detailTranscript: Transcript?
+    @Published var detailTab: DetailTab = .putar
+    var transcriptQueue: [URL] = []
+    var transcriptTasks: [URL: Task<Void, Never>] = [:]
+    /// Turun jadi 1 bila macOS menolak dua sesi sekaligus.
+    var transcriptLimit = RecorderModel.maxTranscripts
     @Published var library: [RecordingFile] = []
     @Published var libraryFilter: LibraryFilter = .semua
     @Published var librarySearch = ""

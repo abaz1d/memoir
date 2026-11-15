@@ -193,8 +193,11 @@ extension NotchView {
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture { model.openedRecording = file }
-            .help("Buka: putar, lompat ke penanda, potong")
+            .onTapGesture {
+                model.detailTab = .putar
+                model.openedRecording = file
+            }
+            .help("Buka: putar, lompat ke penanda, potong, transkrip")
 
             if confirmDelete == file.url {
                 // Konfirmasi di baris itu sendiri (tidak pakai dialog).
@@ -221,12 +224,7 @@ extension NotchView {
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             } else {
                 HStack(spacing: 0) {
-                    Button { model.reveal(file) } label: {
-                        Image(systemName: "folder").font(.system(size: 11))
-                            .padding(6).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Tampilkan di Finder")
+                    transcriptButton(file)
                     Button { confirmDelete = file.url } label: {
                         Image(systemName: "trash").font(.system(size: 11))
                             .foregroundColor(.white.opacity(0.7))
@@ -244,6 +242,31 @@ extension NotchView {
                   : playing ? Color.white.opacity(0.1) : Color.white.opacity(0.04)))
         .animation(.easeOut(duration: 0.18), value: playing)
         .animation(.easeOut(duration: 0.18), value: confirmDelete)
+    }
+
+    /// Tombol transkrip di kartu: buat -> (antre / berjalan, klik = batal) -> buka hasilnya.
+    private func transcriptButton(_ file: RecordingFile) -> some View {
+        let job = model.transcriptJobs[file.url]
+        let supported = RecorderModel.isPlayable(file.url)
+        return Button { model.transcriptTapped(file) } label: {
+            TranscriptBadge(job: job, done: file.hasTranscript)
+                .padding(6).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!supported)
+        .opacity(supported ? 1 : 0.3)
+        .help(Self.transcriptHelp(job, done: file.hasTranscript, supported: supported))
+    }
+
+    private static func transcriptHelp(_ job: TranscriptJob?, done: Bool, supported: Bool) -> String {
+        guard supported else { return "Format ini belum bisa ditranskrip" }
+        guard let job else { return done ? "Buka transkrip" : "Buat transkrip (bahasa Indonesia)" }
+        switch job {
+        case .queued: return "Menunggu giliran transkrip — klik untuk batal"
+        case .preparing: return "Menyiapkan transkrip — klik untuk batal"
+        case .running(let progress): return "Mentranskrip \(Int(progress * 100))% — klik untuk batal"
+        case .failed(let reason): return "Transkrip gagal: \(reason) Klik untuk coba lagi."
+        }
     }
 
     private static let libraryDate: DateFormatter = {

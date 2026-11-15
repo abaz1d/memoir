@@ -15,6 +15,10 @@ Perekam meeting untuk macOS yang hidup di notch MacBook. Arahkan kursor ke notch
 - **Voice Memo**: satu atau beberapa mic ke `.m4a` (gabung / terpisah / keduanya), dengan jeda.
 - **Mute / unmute mic** kapan pun selama merekam.
 - Indikator merah + durasi + gelombang suara di samping notch selama merekam.
+- **Transkrip** (ucapan jadi teks, bahasa Indonesia): tombol gelembung teks di kartu rekaman.
+  Diproses di Mac ini oleh model bawaan macOS (butuh macOS 26+), berjalan di latar belakang,
+  paling banyak 2 sekaligus dan sisanya antre. Hasilnya bisa dibaca sambil memutar rekaman
+  (klik satu baris untuk lompat), disalin, atau disimpan sebagai `.txt`.
 
 Hasil rekaman ada di `~/Movies/Memoir`.
 
@@ -66,5 +70,7 @@ Notch Memoir ──pilih tab──▶ Memoir ──socket lokal──▶ memoir-
 | `RecorderModel.swift` | State dan alur rekam (termasuk alur rekam tab) |
 | `CaptureEngine.swift` | ScreenCaptureKit + mic + penulisan file |
 | `PostProcessor.swift` | Mix audio + mic, bungkus ke `.mp4`, gabung rekaman tab |
+| `Transcriber.swift` | Transkrip: data + penyimpanan, penyusun baris, mesin Apple Speech (`SpeechEngine`) |
+| `RecorderModel+Transcript.swift` | Antrean transkrip (maks. 2 bersamaan), salin & simpan `.txt` |
 | `AudioDevices.swift` | Daftar mikrofon dari Core Audio |
 | `ChromeExtension/` | Ekstensi Memoir Bridge |

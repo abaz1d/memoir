@@ -14,6 +14,7 @@
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Memoir mengubah ucapan di rekaman Anda menjadi teks, diproses di Mac ini.</string>
     <key>NSMicrophoneUsageDescription</key><string>Memoir memakai mikrofon untuk merekam suara Anda saat meeting dan voice memo.</string>
 </dict>
 </plist>

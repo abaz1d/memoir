@@ -85,6 +85,8 @@ struct RecordingFile: Identifiable, Hashable {
     let size: Int64
     var duration: Double?
     var markerCount = 0
+    /// Sudah punya transkrip (file pendamping `.transcript.json`).
+    var hasTranscript = false
 
     var id: URL { url }
     var isAudio: Bool { ["m4a", "mp3", "wav", "aac"].contains(url.pathExtension.lowercased()) }
@@ -97,6 +99,12 @@ struct RecordingFile: Identifiable, Hashable {
 
 enum LibraryFilter: String, CaseIterable, Identifiable {
     case semua = "Semua", audio = "Audio", video = "Video"
+    var id: String { rawValue }
+}
+
+/// Isi detail rekaman: player + penanda + potong, atau transkripnya.
+enum DetailTab: String, CaseIterable, Identifiable {
+    case putar = "Putar", transkrip = "Transkrip"
     var id: String { rawValue }
 }
 

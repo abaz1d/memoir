@@ -16,7 +16,8 @@ extension RecorderModel {
             else { return nil }
             return RecordingFile(url: url, date: values.contentModificationDate ?? .distantPast,
                                  size: Int64(values.fileSize ?? 0), duration: nil,
-                                 markerCount: MarkerStore.count(for: url))
+                                 markerCount: MarkerStore.count(for: url),
+                                 hasTranscript: TranscriptStore.exists(for: url))
         }
         .sorted { $0.date > $1.date }
         library = Array(files.prefix(100))
@@ -50,9 +51,11 @@ extension RecorderModel {
     func delete(_ file: RecordingFile) {
         if playingURL == file.url { stopPlayback() }
         if openedRecording?.url == file.url { openedRecording = nil }
+        cancelTranscript(file.url)
         do {
             try FileManager.default.trashItem(at: file.url, resultingItemURL: nil)
             try? FileManager.default.trashItem(at: MarkerStore.url(for: file.url), resultingItemURL: nil)
+            try? FileManager.default.trashItem(at: TranscriptStore.url(for: file.url), resultingItemURL: nil)
             library.removeAll { $0.url == file.url }
             lastFiles.removeAll { $0 == file.url }
             message = "Dipindah ke Trash: \(file.url.lastPathComponent)"
@@ -111,10 +114,15 @@ extension RecorderModel {
         detailPlaying = false
         trimming = false
         detailMarkers = []
+        detailTranscript = nil
 
-        guard let file = openedRecording else { return }
+        guard let file = openedRecording else {
+            detailTab = .putar
+            return
+        }
         stopPlayback()
         detailMarkers = MarkerStore.load(for: file.url)
+        detailTranscript = TranscriptStore.load(for: file.url)
         guard Self.isPlayable(file.url) else { return }
 
         let player = AVPlayer(url: file.url)
@@ -168,6 +176,7 @@ extension RecorderModel {
         detailPlayer?.pause()
         let start = trimStart, end = trimEnd
         let markers = detailMarkers
+        let transcript = detailTranscript
         Task {
             let fm = FileManager.default
             let ext = file.url.pathExtension
@@ -177,8 +186,10 @@ extension RecorderModel {
                 try await PostProcessor.trim(file.url, start: start, end: end, to: temp)
                 var dest = file.url.deletingLastPathComponent().appendingPathComponent("\(name) (potong).\(ext)")
                 if replace {
+                    cancelTranscript(file.url)
                     try fm.trashItem(at: file.url, resultingItemURL: nil)
                     try? fm.trashItem(at: MarkerStore.url(for: file.url), resultingItemURL: nil)
+                    try? fm.trashItem(at: TranscriptStore.url(for: file.url), resultingItemURL: nil)
                     dest = file.url
                 } else {
                     var n = 2
@@ -192,10 +203,14 @@ extension RecorderModel {
                 let shifted = markers.filter { $0.time >= start && $0.time <= end }
                     .map { Marker(id: $0.id, time: $0.time - start, label: $0.label) }
                 MarkerStore.save(shifted, for: dest)
+                // Transkrip ikut digeser, jadi potongannya tidak perlu ditranskrip ulang.
+                if let transcript { TranscriptStore.save(transcript.trimmed(start: start, end: end), for: dest) }
                 message = replace ? "Dipotong: \(dest.lastPathComponent) (aslinya di Trash)" : "Tersimpan: \(dest.lastPathComponent)"
                 trimBusy = false
                 reloadLibrary()
                 openedRecording = library.first { $0.url == dest }
+                // "Ganti asli": URL-nya tetap sama, jadi player, penanda, dan transkrip dimuat ulang di sini.
+                if replace { setupDetailPlayer() }
             } catch {
                 try? fm.removeItem(at: temp)
                 message = "Gagal memotong: \(error.localizedDescription)"
