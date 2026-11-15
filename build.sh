@@ -5,13 +5,17 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 swift build -c release
-BIN="$(swift build -c release --show-bin-path)/Memoir"
+BIN_DIR="$(swift build -c release --show-bin-path)"
+BIN="$BIN_DIR/Memoir"
+FW="$BIN_DIR/whisper.framework"
+[[ -d "$FW" ]] || FW=".build/artifacts/memoir/whisper/whisper.xcframework/macos-arm64_x86_64/whisper.framework"
 APP="build/Memoir.app"
 
 pkill -x Memoir 2>/dev/null || true
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Memoir"
+ditto "$FW" "$APP/Contents/Frameworks/whisper.framework"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/StatusIcon.png "$APP/Contents/Resources/StatusIcon.png"
@@ -55,9 +59,14 @@ CNF
 
 SIGN_ID="${MEMOIR_SIGN_ID:-$(ensure_identity || echo -)}"
 echo "Sign dengan: $SIGN_ID"
-codesign --force --sign "$SIGN_ID" "$APP" || {
+sign_bundle() {
+  local id="$1"
+  codesign --force --sign "$id" "$APP/Contents/Frameworks/whisper.framework" &&
+  codesign --force --sign "$id" "$APP"
+}
+sign_bundle "$SIGN_ID" || {
   echo "Sign dengan '$SIGN_ID' gagal, pakai ad-hoc." >&2
-  codesign --force --sign - "$APP"
+  sign_bundle -
 }
 
 echo "OK -> $APP"

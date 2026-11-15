@@ -292,7 +292,7 @@ struct RecordingDetailView: View {
                 }
                 .padding(4)
             }
-            .onChange(of: current) { index in
+            .onChange(of: current) { _, index in
                 guard model.detailPlaying, let index else { return }
                 withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(index, anchor: .center) }
             }
@@ -306,10 +306,17 @@ struct RecordingDetailView: View {
                 Image(systemName: "clock").font(.system(size: 20)).foregroundColor(.white.opacity(0.5))
                 transcriptNote("Menunggu giliran",
                                "Paling banyak \(RecorderModel.maxTranscripts) transkrip berjalan bersamaan.")
+            case .downloading(let progress):
+                ProgressView(value: min(max(progress, 0), 1))
+                    .progressViewStyle(.linear)
+                    .tint(.accentColor)
+                    .frame(width: 220)
+                transcriptNote("Mengunduh model Whisper… \(Int(progress * 100))%",
+                               "Model large-v3-turbo diunduh sekali saja (±547 MB) lalu dipakai offline.")
             case .preparing:
                 ProgressView().controlSize(.small)
                 transcriptNote("Menyiapkan…",
-                               "Pemakaian pertama mengunduh model bahasa Indonesia dari Apple (sekali saja).")
+                               "Mengonversi suara dan memuat model Whisper large-v3-turbo.")
             case .running(let progress):
                 ProgressView(value: min(max(progress, 0), 1))
                     .progressViewStyle(.linear)
@@ -335,7 +342,7 @@ struct RecordingDetailView: View {
             Image(systemName: "text.bubble").font(.system(size: 22)).foregroundColor(.white.opacity(0.5))
             transcriptNote(empty ? "Tidak ada ucapan yang dikenali" : "Belum ada transkrip",
                            empty ? "Suara terlalu pelan, terlalu jauh dari mic, atau bukan bahasa Indonesia."
-                                 : "Ucapan diubah jadi teks bahasa Indonesia, diproses di Mac ini tanpa internet.")
+                                 : "Ucapan diubah jadi teks bahasa Indonesia memakai Whisper large-v3-turbo di Mac ini.")
             transcriptPill(empty ? "Coba lagi" : "Buat transkrip") { model.startTranscript(file.url) }
         }
         .padding(16)

@@ -263,6 +263,7 @@ extension NotchView {
         guard let job else { return done ? "Buka transkrip" : "Buat transkrip (bahasa Indonesia)" }
         switch job {
         case .queued: return "Menunggu giliran transkrip — klik untuk batal"
+        case .downloading(let progress): return "Mengunduh model Whisper \(Int(progress * 100))% — klik untuk batal"
         case .preparing: return "Menyiapkan transkrip — klik untuk batal"
         case .running(let progress): return "Mentranskrip \(Int(progress * 100))% — klik untuk batal"
         case .failed(let reason): return "Transkrip gagal: \(reason) Klik untuk coba lagi."

@@ -145,32 +145,45 @@ final class Bridge: @unchecked Sendable {
         guard let exe = Bundle.main.executableURL else { return [] }
         let fm = FileManager.default
 
-        // Salin biner ke ~/Library/Application Support/Memoir supaya Chrome tidak perlu akses ke
-        // folder Documents (tempat build/Memoir.app) dan relay tetap ada saat app di-build ulang.
+        // Salin biner (beserta whisper.framework bila ada) ke ~/Library/Application Support/Memoir
+        // supaya Chrome tidak perlu akses ke folder Documents dan relay tetap ada saat app di-build ulang.
         // Hapus dulu lalu salin: proses relay yang sedang jalan tetap memakai file lamanya.
         try? fm.createDirectory(at: BridgeConfig.supportDir, withIntermediateDirectories: true)
         let relay = BridgeConfig.supportDir.appendingPathComponent("memoir-bridge")
+        let relayFW = BridgeConfig.supportDir.appendingPathComponent("whisper.framework")
+        let srcFW = [
+            Bundle.main.privateFrameworksURL?.appendingPathComponent("whisper.framework"),
+            exe.deletingLastPathComponent().appendingPathComponent("whisper.framework"),
+        ].compactMap { $0 }.first { fm.fileExists(atPath: $0.path) }
+
         try? fm.removeItem(at: relay)
+        try? fm.removeItem(at: relayFW)
         var hostPath = exe.path
-        if (try? fm.copyItem(at: exe, to: relay)) != nil {
+        let copiedFW = srcFW.map { (try? fm.copyItem(at: $0, to: relayFW)) != nil } ?? true
+        if copiedFW, (try? fm.copyItem(at: exe, to: relay)) != nil {
             // Salinan di luar .app perlu ditandatangani ulang (ad-hoc) supaya macOS mau menjalankannya.
             // /usr/bin/codesign hanya ada bila Command Line Tools terpasang; kalau tidak ada atau gagal,
             // pakai biner asli di dalam Memoir.app saja.
-            let sign = Process()
-            sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
-            sign.arguments = ["--force", "--sign", "-", relay.path]
-            sign.standardOutput = FileHandle.nullDevice
-            sign.standardError = FileHandle.nullDevice
-            var signed = false
-            if fm.isExecutableFile(atPath: "/usr/bin/codesign"), (try? sign.run()) != nil {
+            let signAdHoc: (URL) -> Bool = { target in
+                guard fm.isExecutableFile(atPath: "/usr/bin/codesign") else { return false }
+                let sign = Process()
+                sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+                sign.arguments = ["--force", "--sign", "-", target.path]
+                sign.standardOutput = FileHandle.nullDevice
+                sign.standardError = FileHandle.nullDevice
+                guard (try? sign.run()) != nil else { return false }
                 sign.waitUntilExit()
-                signed = sign.terminationStatus == 0
+                return sign.terminationStatus == 0
             }
-            if signed {
+            let fwOK = (srcFW == nil) || signAdHoc(relayFW)
+            if fwOK, signAdHoc(relay) {
                 hostPath = relay.path
             } else {
                 try? fm.removeItem(at: relay)
+                try? fm.removeItem(at: relayFW)
             }
+        } else {
+            try? fm.removeItem(at: relayFW)
         }
 
         let manifest: [String: Any] = [

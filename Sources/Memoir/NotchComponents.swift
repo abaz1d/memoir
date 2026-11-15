@@ -113,7 +113,7 @@ struct MarqueeText: View {
         .onPreferenceChange(MarqueeBoxWidth.self) { boxWidth = $0 }
         .onPreferenceChange(MarqueeTextWidth.self) { textWidth = $0 }
         .onAppear { restart() }
-        .onChange(of: text) { _ in restart() }
+        .onChange(of: text) { restart() }
     }
 
     private func restart() {
@@ -191,6 +191,8 @@ struct TranscriptBadge: View {
                 switch job {
                 case .queued:
                     Image(systemName: "clock").foregroundColor(.white.opacity(0.6))
+                case .downloading(let progress):
+                    ring(max(progress, 0.08))
                 case .preparing:
                     ring(0.08)
                 case .running(let progress):

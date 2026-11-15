@@ -4,8 +4,8 @@ extension RecorderModel {
     // MARK: - Transkrip (ucapan -> teks, bahasa Indonesia)
     //
     // Antrean asinkron: paling banyak `maxTranscripts` berjalan bersamaan, sisanya menunggu giliran.
-    // Pekerjaannya sendiri berjalan di luar main thread dengan prioritas rendah (lihat `SpeechEngine`),
-    // jadi notch dan perekaman tidak ikut berat. Main thread hanya menerima kemajuan tiap ±1%.
+    // Pekerjaannya sendiri berjalan di luar main thread dengan prioritas rendah (lihat `WhisperEngine`),
+    // jadi notch dan perekaman tidak ikut berat. Main thread hanya menerima pembaruan tahap/persen.
 
     /// Tombol transkrip di kartu rekaman: buat, batalkan, coba lagi, atau buka hasilnya.
     func transcriptTapped(_ file: RecordingFile) {
@@ -52,35 +52,40 @@ extension RecorderModel {
         transcriptTasks[url] = Task.detached(priority: .utility) { [weak self] in
             var transcript: Transcript?
             var failure: String?
-            var busy = false
+            var cancelled = false
             do {
-                transcript = try await SpeechEngine.transcribe(url) { [weak self] progress in
-                    Task { @MainActor [weak self] in self?.transcriptProgress(url, progress) }
+                transcript = try await WhisperEngine.transcribe(url) { [weak self] stage in
+                    Task { @MainActor [weak self] in self?.transcriptProgress(url, stage) }
                 }
+            } catch is CancellationError {
+                cancelled = true
             } catch {
-                failure = SpeechEngine.describe(error)
-                busy = SpeechEngine.isBusy(error)
+                cancelled = Task.isCancelled
+                if !cancelled { failure = WhisperEngine.describe(error) }
             }
-            let cancelled = Task.isCancelled
             await self?.finishTranscript(url, transcript: transcript, failure: failure,
-                                         busy: busy, cancelled: cancelled)
+                                         cancelled: cancelled || Task.isCancelled)
         }
     }
 
-    private func transcriptProgress(_ url: URL, _ progress: Double) {
+    private func transcriptProgress(_ url: URL, _ stage: TranscriptStage) {
         guard transcriptTasks[url] != nil, let job = transcriptJobs[url] else { return }
-        switch job {
-        case .preparing:
+        switch (job, stage) {
+        case (_, .downloading(let progress)):
+            if case .downloading(let old) = job, progress <= old { break }
+            transcriptJobs[url] = .downloading(progress)
+        case (.downloading, .preparing), (.queued, .preparing):
+            transcriptJobs[url] = .preparing
+        case (.preparing, .running(let progress)), (.downloading, .running(let progress)):
             transcriptJobs[url] = .running(progress)
-        case .running(let old) where progress > old:
+        case (.running(let old), .running(let progress)) where progress > old:
             transcriptJobs[url] = .running(progress)
         default:
             break
         }
     }
 
-    private func finishTranscript(_ url: URL, transcript: Transcript?, failure: String?,
-                                  busy: Bool, cancelled: Bool) {
+    private func finishTranscript(_ url: URL, transcript: Transcript?, failure: String?, cancelled: Bool) {
         transcriptTasks[url] = nil
         defer { pumpTranscripts() }
         // Dibatalkan pengguna: statusnya sudah dibersihkan (atau sudah diantrekan ulang).
@@ -97,11 +102,6 @@ extension RecorderModel {
             message = transcript.segments.isEmpty
                 ? "Transkrip kosong: tidak ada ucapan yang dikenali di \(name)."
                 : "Transkrip selesai: \(name)"
-        } else if busy, !transcriptTasks.isEmpty {
-            // macOS menolak sesi kedua: mulai sekarang kerjakan satu per satu, yang ini antre lagi.
-            transcriptLimit = 1
-            transcriptJobs[url] = .queued
-            transcriptQueue.insert(url, at: 0)
         } else {
             transcriptJobs[url] = .failed(failure ?? "Transkrip gagal.")
             message = "Transkrip gagal: \(name)"

@@ -114,8 +114,7 @@ final class RecorderModel: ObservableObject {
     @Published var detailTab: DetailTab = .putar
     var transcriptQueue: [URL] = []
     var transcriptTasks: [URL: Task<Void, Never>] = [:]
-    /// Turun jadi 1 bila macOS menolak dua sesi sekaligus.
-    var transcriptLimit = RecorderModel.maxTranscripts
+    let transcriptLimit = RecorderModel.maxTranscripts
     @Published var library: [RecordingFile] = []
     @Published var libraryFilter: LibraryFilter = .semua
     @Published var librarySearch = ""

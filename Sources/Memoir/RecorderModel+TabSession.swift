@@ -19,8 +19,7 @@ extension RecorderModel {
         preview = nil
         phase = .waiting
         // Bawa browser ke depan supaya popup konfirmasi terlihat.
-        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?
-            .activate(options: [.activateIgnoringOtherApps])
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.activate()
     }
 
     func handleTabStatus(_ status: Bridge.Status) {
