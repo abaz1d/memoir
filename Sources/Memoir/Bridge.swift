@@ -1,127 +1,6 @@
 import AppKit
 import Darwin
 
-/// Penghubung Memoir <-> ekstensi Chrome (folder ChromeExtension).
-///
-///   Ekstensi --native messaging--> Memoir (mode relay, dijalankan Chrome) --socket lokal--> Memoir (aplikasi)
-///
-/// Chrome menjalankan biner Memoir sendiri sebagai "native messaging host". Proses itu (lihat `Relay`)
-/// hanya meneruskan pesan ke aplikasi Memoir yang sedang berjalan lewat Unix socket.
-enum BridgeConfig {
-    static let hostName = "local.memoir.bridge"
-    /// ID tetap ekstensi (ditentukan oleh "key" di ChromeExtension/manifest.json).
-    static let extensionID = "neplfdlhkfgdbfpplbainciicpfecejh"
-
-    static var supportDir: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Memoir", isDirectory: true)
-    }
-
-    static var socketPath: String { supportDir.appendingPathComponent("bridge.sock").path }
-
-    /// Folder data browser berbasis Chromium (relatif ke ~/Library/Application Support).
-    static let browserDirs = [
-        "Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary",
-        "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser", "Vivaldi", "Arc/User Data",
-    ]
-}
-
-struct BrowserTab: Identifiable, Hashable {
-    let id: Int
-    let windowID: Int
-    let index: Int
-    let title: String
-    let url: String
-    let active: Bool
-    let audible: Bool
-    let favIconURL: URL?
-
-    var host: String {
-        if let host = URL(string: url)?.host, !host.isEmpty { return host }
-        return url
-    }
-}
-
-// MARK: - Frame native messaging: panjang UInt32 little-endian + JSON UTF-8
-
-enum Frame {
-    static func read(_ fd: Int32) -> Data? {
-        guard let header = readExactly(fd, 4) else { return nil }
-        let length = header.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }
-        if length == 0 { return Data() }
-        guard length <= 256 * 1024 * 1024 else { return nil }
-        return readExactly(fd, Int(length))
-    }
-
-    static func write(_ fd: Int32, _ payload: Data) -> Bool {
-        var length = UInt32(payload.count).littleEndian
-        var out = Data(bytes: &length, count: 4)
-        out.append(payload)
-        return out.withUnsafeBytes { raw -> Bool in
-            guard let base = raw.baseAddress else { return false }
-            var sent = 0
-            while sent < raw.count {
-                let n = Darwin.write(fd, base.advanced(by: sent), raw.count - sent)
-                if n > 0 { sent += n }
-                else if n < 0 && errno == EINTR { continue }
-                else { return false }
-            }
-            return true
-        }
-    }
-
-    static func encode(_ object: [String: Any]) -> Data? {
-        try? JSONSerialization.data(withJSONObject: object)
-    }
-
-    private static func readExactly(_ fd: Int32, _ count: Int) -> Data? {
-        var data = Data(count: count)
-        var got = 0
-        while got < count {
-            let n = data.withUnsafeMutableBytes { raw -> Int in
-                Darwin.read(fd, raw.baseAddress!.advanced(by: got), count - got)
-            }
-            if n > 0 { got += n }
-            else if n < 0 && errno == EINTR { continue }
-            else { return nil }
-        }
-        return data
-    }
-}
-
-enum UnixSocket {
-    static func address(_ path: String) -> sockaddr_un? {
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-        let bytes = Array(path.utf8) + [0]
-        guard bytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else { return nil }
-        withUnsafeMutableBytes(of: &addr.sun_path) { raw in raw.copyBytes(from: bytes) }
-        return addr
-    }
-
-    static func connect(_ path: String) -> Int32? {
-        guard var addr = address(path) else { return nil }
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return nil }
-        let result = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard result == 0 else { close(fd); return nil }
-        noSigPipe(fd)
-        return fd
-    }
-
-    static func noSigPipe(_ fd: Int32) {
-        var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-    }
-}
-
-// MARK: - Sisi aplikasi
-
 /// Menerima sambungan dari relay, menyimpan daftar tab per browser, dan menulis rekaman tab ke file.
 /// Callback dipanggil dari thread latar; penerima harus pindah sendiri ke main actor.
 final class Bridge: @unchecked Sendable {
@@ -129,7 +8,6 @@ final class Bridge: @unchecked Sendable {
         let requestID: String
         let state: String          // confirm | recording | cancelled | error
         let message: String?
-        let needsIconClick: Bool
     }
 
     /// bundleID browser, daftar tab (nil = browser terputus).
@@ -141,6 +19,8 @@ final class Bridge: @unchecked Sendable {
     var onPreview: ((String, Data) -> Void)?
     /// requestID, level suara tab 0...1 (untuk gelombang di notch).
     var onLevel: ((String, Float) -> Void)?
+    /// Dipanggil setelah manifest native host selesai didaftarkan di latar belakang.
+    var onManifestsUpdated: (() -> Void)?
 
     private final class Connection {
         let fd: Int32
@@ -153,7 +33,6 @@ final class Bridge: @unchecked Sendable {
 
     private final class Capture {
         let requestID: String
-        let bundleID: String
         let fileURL: URL
         let fd: Int32
         var handle: FileHandle?
@@ -161,9 +40,8 @@ final class Bridge: @unchecked Sendable {
         var pending: [Int: Data] = [:]
         var bytes = 0
         var ext = "webm"
-        init(requestID: String, bundleID: String, fileURL: URL, fd: Int32, handle: FileHandle?) {
+        init(requestID: String, fileURL: URL, fd: Int32, handle: FileHandle?) {
             self.requestID = requestID
-            self.bundleID = bundleID
             self.fileURL = fileURL
             self.fd = fd
             self.handle = handle
@@ -174,6 +52,7 @@ final class Bridge: @unchecked Sendable {
     private var listenFD: Int32 = -1
     private var connections: [Int32: Connection] = [:]
     private var capture: Capture?
+    private var _registeredIn: [String] = []
 
     private func locked<T>(_ body: () -> T) -> T {
         lock.lock(); defer { lock.unlock() }
@@ -183,9 +62,7 @@ final class Bridge: @unchecked Sendable {
     // MARK: Start
 
     /// Browser tempat Memoir terdaftar sebagai native host (untuk diagnosis di notch).
-    private(set) var registeredIn: [String] = []
-    /// Lokasi program penghubung yang dipakai Chrome.
-    private(set) var hostPath = ""
+    var registeredIn: [String] { locked { _registeredIn } }
     var isListening: Bool { listenFD >= 0 }
 
     /// Browser yang sedang tersambung: bundle ID + jumlah tab.
@@ -197,15 +74,23 @@ final class Bridge: @unchecked Sendable {
 
     func start() {
         signal(SIGPIPE, SIG_IGN)
-        (registeredIn, hostPath) = Self.installHostManifests()
         startListening()
+        // Salin biner + codesign dijalankan di latar belakang agar tidak memblokir peluncuran UI.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let written = Self.installHostManifests()
+            guard let self else { return }
+            self.locked { self._registeredIn = written }
+            self.onManifestsUpdated?()
+        }
     }
 
     /// Daftar ulang ke browser dan buka ulang socket bila hilang. Dipanggil dari tombol "Hubungkan".
     /// false = socket gagal dibuka.
-    @discardableResult
-    func restart() -> Bool {
-        (registeredIn, hostPath) = Self.installHostManifests()
+    func restart() async -> Bool {
+        let written = await Task.detached(priority: .utility) {
+            Self.installHostManifests()
+        }.value
+        locked { _registeredIn = written }
         if listenFD >= 0, FileManager.default.fileExists(atPath: BridgeConfig.socketPath) { return true }
         if listenFD >= 0 { close(listenFD); listenFD = -1 } // thread accept lama ikut berhenti
         return startListening()
@@ -254,10 +139,10 @@ final class Bridge: @unchecked Sendable {
     }
 
     /// Daftarkan Memoir sebagai native messaging host di setiap browser Chromium yang terpasang.
-    /// Mengembalikan folder browser yang berhasil ditulisi + lokasi program penghubung.
+    /// Mengembalikan folder browser yang berhasil ditulisi.
     @discardableResult
-    static func installHostManifests() -> ([String], String) {
-        guard let exe = Bundle.main.executableURL else { return ([], "") }
+    static func installHostManifests() -> [String] {
+        guard let exe = Bundle.main.executableURL else { return [] }
         let fm = FileManager.default
 
         // Salin biner ke ~/Library/Application Support/Memoir supaya Chrome tidak perlu akses ke
@@ -297,10 +182,10 @@ final class Bridge: @unchecked Sendable {
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: manifest,
                                                       options: [.prettyPrinted, .withoutEscapingSlashes])
-        else { return ([], hostPath) }
+        else { return [] }
         let support = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
         var written: [String] = []
-        for dir in BridgeConfig.browserDirs {
+        for dir in Browsers.chromiumAppSupportDirs {
             let browser = support.appendingPathComponent(dir)
             guard fm.fileExists(atPath: browser.path) else { continue }
             let hosts = browser.appendingPathComponent("NativeMessagingHosts", isDirectory: true)
@@ -309,7 +194,7 @@ final class Bridge: @unchecked Sendable {
                 written.append(dir)
             }
         }
-        return (written, hostPath)
+        return written
     }
 
     // MARK: Baca pesan
@@ -369,9 +254,7 @@ final class Bridge: @unchecked Sendable {
                 }
             }
             if state == "cancelled" || state == "error" { discardCapture(requestID: requestID) }
-            onStatus?(Status(requestID: requestID, state: state,
-                             message: msg["message"] as? String,
-                             needsIconClick: msg["needsIconClick"] as? Bool ?? false))
+            onStatus?(Status(requestID: requestID, state: state, message: msg["message"] as? String))
 
         case "chunk":
             guard let requestID = msg["requestId"] as? String,
@@ -429,10 +312,6 @@ final class Bridge: @unchecked Sendable {
 
     // MARK: Perintah dari aplikasi
 
-    var connectedBundles: Set<String> {
-        locked { Set(connections.values.map(\.bundleID).filter { !$0.isEmpty }) }
-    }
-
     /// Minta browser merekam tab. Rekaman ditulis ke `fileURL`. false = browser tidak tersambung.
     func requestCapture(bundleID: String, tabID: Int, requestID: String, fileURL: URL,
                         audioOnly: Bool = false, maxHeight: Int = 1080) -> Bool {
@@ -444,7 +323,7 @@ final class Bridge: @unchecked Sendable {
             else { return nil }
             try? FileManager.default.removeItem(at: fileURL)
             FileManager.default.createFile(atPath: fileURL.path, contents: nil)
-            capture = Capture(requestID: requestID, bundleID: bundleID, fileURL: fileURL,
+            capture = Capture(requestID: requestID, fileURL: fileURL,
                               fd: conn.fd, handle: FileHandle(forWritingAtPath: fileURL.path))
             return conn
         }
@@ -510,69 +389,5 @@ final class Bridge: @unchecked Sendable {
         } else {
             onFinished?(requestID, finished.fileURL, finished.ext, error)
         }
-    }
-}
-
-// MARK: - Mode relay (dijalankan oleh Chrome sebagai native messaging host)
-
-enum Relay {
-    /// Chrome menjalankan host dengan argumen "chrome-extension://<id>/".
-    static func isRelayInvocation(_ args: [String]) -> Bool {
-        args.dropFirst().contains { $0.hasPrefix("chrome-extension://") }
-    }
-
-    static func run() -> Never {
-        signal(SIGPIPE, SIG_IGN)
-        let link = Link()
-        Thread.detachNewThread { link.connectLoop() }
-        // stdin = pesan dari ekstensi. Chrome menutup stdin saat ekstensi memutus sambungan.
-        while let frame = Frame.read(STDIN_FILENO) {
-            link.sendToApp(frame)
-        }
-        exit(0)
-    }
-
-    private final class Link: @unchecked Sendable {
-        private let lock = NSLock()
-        private var fd: Int32 = -1
-
-        func sendToApp(_ frame: Data) {
-            lock.lock(); defer { lock.unlock() }
-            guard fd >= 0 else { return } // aplikasi belum jalan: pesan dibuang
-            _ = Frame.write(fd, frame)
-        }
-
-        /// Sambung ke aplikasi Memoir; kalau belum jalan, coba lagi tiap 2 detik.
-        func connectLoop() {
-            while true {
-                if let socket = UnixSocket.connect(BridgeConfig.socketPath) {
-                    if let hello = Frame.encode(Relay.helloInfo()), Frame.write(socket, hello) {
-                        lock.lock(); fd = socket; lock.unlock()
-                        toExtension(["type": "app", "connected": true])
-                        while let frame = Frame.read(socket) {
-                            _ = Frame.write(STDOUT_FILENO, frame)
-                        }
-                        lock.lock(); fd = -1; lock.unlock()
-                        toExtension(["type": "app", "connected": false])
-                    }
-                    close(socket)
-                }
-                sleep(2)
-            }
-        }
-
-        private func toExtension(_ object: [String: Any]) {
-            if let data = Frame.encode(object) { _ = Frame.write(STDOUT_FILENO, data) }
-        }
-    }
-
-    /// Browser yang menjalankan relay ini (proses induk).
-    static func helloInfo() -> [String: Any] {
-        let parent = NSRunningApplication(processIdentifier: getppid())
-        return [
-            "type": "relay",
-            "bundleId": parent?.bundleIdentifier ?? "",
-            "appName": parent?.localizedName ?? "",
-        ]
     }
 }

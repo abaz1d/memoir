@@ -27,7 +27,7 @@ final class NotchController {
     private var mouseMonitors: [Any] = []
     private var lastTick = Date.distantPast
     private var lastInside = Date.distantPast
-    private let panelSize = CGSize(width: 480, height: 600)
+    private let panelSize = CGSize(width: 480, height: 720)
     private let flash = ScreenFlash()
     private var flashSub: AnyCancellable?
 

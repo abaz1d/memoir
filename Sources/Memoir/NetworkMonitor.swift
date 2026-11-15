@@ -118,11 +118,6 @@ final class NetworkMonitor: ObservableObject {
         }
         return (rx, tx)
     }
-
-    static func format(_ bytesPerSecond: Double) -> String {
-        if bytesPerSecond >= 1_000_000 { return String(format: "%.1f MB/s", bytesPerSecond / 1_000_000) }
-        return String(format: "%.0f KB/s", bytesPerSecond / 1_000)
-    }
 }
 
 private final class Once: @unchecked Sendable {

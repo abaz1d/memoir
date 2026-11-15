@@ -1,0 +1,267 @@
+import SwiftUI
+
+extension NotchView {
+    // MARK: - Pemilih mikrofon (Offline)
+
+    var micPicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Mikrofon")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.7))
+                Spacer()
+                Text("\(model.selectedMicIDs.count) dipilih")
+                    .font(.system(size: 10))
+                    .foregroundColor(.white.opacity(0.5))
+                Button { model.resetMics() } label: {
+                    Image(systemName: "arrow.counterclockwise").font(.system(size: 11))
+                        .rotationEffect(.degrees(Double(model.micScanID) * -360))
+                        .animation(.easeInOut(duration: 0.5), value: model.micScanID)
+                        .padding(4).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Kembali ke mic default saja")
+            }
+
+            ScrollView {
+                VStack(spacing: 3) {
+                    if model.mics.isEmpty {
+                        Text("Tidak ada mikrofon ditemukan.")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.5))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                    }
+                    ForEach(model.mics) { mic in
+                        let on = model.selectedMicIDs.contains(mic.id)
+                        Button { model.toggleMic(mic.id) } label: {
+                            HStack(spacing: 9) {
+                                CheckboxMark(on: on)
+                                Image(systemName: mic.icon)
+                                    .font(.system(size: 11))
+                                    .frame(width: 16)
+                                    .foregroundColor(.white.opacity(on ? 0.85 : 0.5))
+                                Text(mic.name)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.white.opacity(on ? 1 : 0.75))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                                if mic.isDefault {
+                                    Text("Default")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.6))
+                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                        .background(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 0.5))
+                                }
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 7)
+                                .fill(on ? Color.white.opacity(0.09) : Color.clear))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .animation(.easeOut(duration: 0.15), value: model.selectedMicIDs)
+            }
+            .frame(height: model.micListHeight)
+            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
+
+            if model.selectedMicIDs.count > 1 {
+                HStack(spacing: 6) {
+                    Text("Hasil")
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.6))
+                    ForEach(MemoOutput.allCases) { option in
+                        Button { model.memoOutput = option } label: {
+                            Text(option.title)
+                                .font(.system(size: 11, weight: .medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5)
+                                .background(RoundedRectangle(cornerRadius: 7)
+                                    .fill(model.memoOutput == option ? Color.white.opacity(0.22) : Color.white.opacity(0.07)))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Daftar rekaman
+
+    /// Daftar rekaman, atau detail satu rekaman (player + penanda + potong) bila dibuka.
+    @ViewBuilder
+    var libraryContent: some View {
+        if let file = model.openedRecording {
+            RecordingDetailView(model: model, file: file)
+                .transition(.opacity)
+        } else {
+            libraryList.transition(.opacity)
+        }
+    }
+
+    private var libraryList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("Rekaman").font(.system(size: 14, weight: .semibold))
+                Spacer(minLength: 0)
+                SegmentedPill(options: LibraryFilter.allCases,
+                              selection: $model.libraryFilter,
+                              horizontalPadding: 8,
+                              title: \.rawValue)
+                Button { model.openFolder() } label: {
+                    Image(systemName: "folder").font(.system(size: 11))
+                        .padding(5).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Buka folder ~/Movies/Memoir")
+            }
+
+            // Pencarian berdasarkan nama file (tanggal, jam, "audio", "memo", dll).
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundColor(.white.opacity(0.5))
+                TextField("Cari rekaman", text: $model.librarySearch)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                if !model.librarySearch.isEmpty {
+                    Button { model.librarySearch = "" } label: {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.5))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 9).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.07)))
+
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    if model.filteredLibrary.isEmpty {
+                        Text(!model.librarySearch.isEmpty ? "Tidak ada rekaman yang cocok."
+                             : model.libraryFilter == .semua ? "Belum ada rekaman."
+                             : "Belum ada rekaman \(model.libraryFilter.rawValue.lowercased()).")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.5))
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 40)
+                    }
+                    ForEach(model.filteredLibrary) { file in libraryRow(file) }
+                }
+                .padding(4)
+                .animation(.easeOut(duration: 0.18), value: model.libraryFilter)
+                .animation(.easeOut(duration: 0.18), value: model.library)
+            }
+            .frame(height: 420)
+            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
+        }
+    }
+
+    private func libraryRow(_ file: RecordingFile) -> some View {
+        let playing = model.playingURL == file.url
+        return HStack(spacing: 10) {
+            Button { model.togglePlay(file) } label: {
+                Image(systemName: playing ? "stop.fill" : (file.isAudio ? "play.fill" : "play.rectangle.fill"))
+                    .font(.system(size: 11))
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(playing ? Color.accentColor : Color.white.opacity(0.1)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .help(file.isAudio ? (playing ? "Berhenti" : "Putar") : "Buka video")
+
+            VStack(alignment: .leading, spacing: 3) {
+                MarqueeText(text: file.title, font: .system(size: 12, weight: .medium), color: .white)
+                HStack(spacing: 5) {
+                    Image(systemName: file.isAudio ? "waveform" : "film").font(.system(size: 9))
+                    Text(Self.libraryMeta(file)).font(.system(size: 10))
+                    if file.markerCount > 0 {
+                        Label("\(file.markerCount)", systemImage: "mappin")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(.green)
+                    }
+                }
+                .foregroundColor(.white.opacity(0.5))
+                if playing {
+                    ProgressView(value: model.playProgress)
+                        .progressViewStyle(.linear)
+                        .tint(.accentColor)
+                        .controlSize(.mini)
+                        .transition(.opacity)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { model.openedRecording = file }
+            .help("Buka: putar, lompat ke penanda, potong")
+
+            if confirmDelete == file.url {
+                // Konfirmasi di baris itu sendiri (tidak pakai dialog).
+                HStack(spacing: 4) {
+                    Button { confirmDelete = nil } label: {
+                        Text("Batal").font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.12)))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Button {
+                        confirmDelete = nil
+                        model.delete(file)
+                    } label: {
+                        Text("Hapus").font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.red))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Pindahkan ke Trash")
+                }
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+            } else {
+                HStack(spacing: 0) {
+                    Button { model.reveal(file) } label: {
+                        Image(systemName: "folder").font(.system(size: 11))
+                            .padding(6).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Tampilkan di Finder")
+                    Button { confirmDelete = file.url } label: {
+                        Image(systemName: "trash").font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.7))
+                            .padding(6).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Hapus (pindahkan ke Trash)")
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 8)
+            .fill(confirmDelete == file.url ? Color.red.opacity(0.14)
+                  : playing ? Color.white.opacity(0.1) : Color.white.opacity(0.04)))
+        .animation(.easeOut(duration: 0.18), value: playing)
+        .animation(.easeOut(duration: 0.18), value: confirmDelete)
+    }
+
+    private static let libraryDate: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "id_ID")
+        f.dateFormat = "d MMM, HH.mm"
+        return f
+    }()
+
+    private static func libraryMeta(_ file: RecordingFile) -> String {
+        var parts = [libraryDate.string(from: file.date)]
+        if let d = file.duration {
+            let t = Int(d.rounded())
+            parts.append(t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
+                                   : String(format: "%d:%02d", t / 60, t % 60))
+        }
+        parts.append(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
+        parts.append(file.url.pathExtension.uppercased())
+        return parts.joined(separator: " · ")
+    }
+}

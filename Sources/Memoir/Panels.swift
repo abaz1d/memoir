@@ -87,6 +87,12 @@ struct SettingsPanel: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    // Versi & pembuat, diambil dari Info.plist.
+                    Text("Memoir \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · dibuat oleh Abdul Aziz")
+                        .font(.system(size: 10))
+                        .foregroundColor(.white.opacity(0.4))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 4)
                 }
                 .padding(12)
             }

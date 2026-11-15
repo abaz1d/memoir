@@ -1,0 +1,360 @@
+import AppKit
+import AVFoundation
+import ScreenCaptureKit
+
+extension RecorderModel {
+    // MARK: - Sumber rekaman (layar / aplikasi / jendela / tab)
+
+    private static let screenPermissionMessage =
+        "Izinkan Memoir di System Settings → Privacy & Security → Screen & System Audio Recording, lalu buka ulang Memoir."
+
+    func refreshSources(promptIfNeeded: Bool = false) {
+        refreshBridgeInfo()
+        if !promptIfNeeded && !CGPreflightScreenCaptureAccess() {
+            displays = []
+            apps = []
+            message = Self.screenPermissionMessage
+            return
+        }
+        Task {
+            do {
+                let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+                self.shareable = content
+                let me = Bundle.main.bundleIdentifier
+
+                self.displays = content.displays.enumerated().map { index, display in
+                    DisplayItem(id: display.displayID, name: Self.displayName(display, index: index), display: display)
+                }
+
+                var byPID: [pid_t: (app: SCRunningApplication, windows: [WindowItem])] = [:]
+                for w in content.windows {
+                    guard let app = w.owningApplication, Self.isShareable(w, app: app, me: me) else { continue }
+                    var entry = byPID[app.processID] ?? (app: app, windows: [])
+                    if let title = w.title, !title.isEmpty {
+                        entry.windows.append(WindowItem(id: w.windowID, title: title, appName: app.applicationName, window: w))
+                    }
+                    byPID[app.processID] = entry
+                }
+                self.apps = byPID.map { pid, entry in
+                    AppItem(id: pid,
+                            name: entry.app.applicationName,
+                            bundleID: entry.app.bundleIdentifier,
+                            icon: NSRunningApplication(processIdentifier: pid)?.icon,
+                            app: entry.app,
+                            windows: entry.windows.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
+                }
+                .sorted { a, b in
+                    let ab = Browsers.matches(a.bundleID), bb = Browsers.matches(b.bundleID)
+                    if ab != bb { return ab }
+                    return a.name.localizedStandardCompare(b.name) == .orderedAscending
+                }
+
+                if let opened = self.openedApp, !self.apps.contains(where: { $0.id == opened }) {
+                    self.openedApp = nil
+                }
+                self.pruneThumbnails()
+                self.refreshThumbnails()
+                if let selected = self.selectedSource, !self.isAvailable(selected) { self.selectedSource = nil }
+            } catch {
+                self.displays = []
+                self.apps = []
+                self.message = Self.screenPermissionMessage
+            }
+        }
+    }
+
+    /// Tombol "Hubungkan": daftar ulang Memoir ke browser & buka ulang sambungan.
+    func reconnectBridge() {
+        Task {
+            let listening = await bridge.restart()
+            refreshBridgeInfo()
+            if listening {
+                message = "Memoir sudah siap. Sekarang klik ikon Memoir di toolbar browser, lalu Hubungkan."
+            } else {
+                message = "Gagal membuka sambungan di ~/Library/Application Support/Memoir. Coba buka ulang Memoir."
+            }
+        }
+    }
+
+    func refreshBridgeInfo() {
+        let names = bridge.registeredIn.map { dir -> String in
+            let parts = dir.split(separator: "/").map(String.init)
+            return parts.last == "User Data" ? parts[0] : (parts.last ?? dir)
+        }
+        let conns = bridge.connectionSummary
+        bridgeInfo = [
+            names.isEmpty ? "Terdaftar di: belum ada browser" : "Terdaftar di: " + names.joined(separator: ", "),
+            bridge.isListening ? "Sambungan Memoir: siap" : "Sambungan Memoir: gagal dibuka",
+            conns.isEmpty ? "Browser tersambung: belum ada"
+                : "Browser tersambung: " + conns.map { "\($0.bundleID) · \($0.tabs) tab" }.joined(separator: ", "),
+        ]
+    }
+
+    /// Tab milik aplikasi ini + kunci yang dipakai bridge. Kalau bridge tidak tahu browser mana yang
+    /// tersambung (bundle tidak cocok), tab dianggap milik satu-satunya browser Chromium yang terbuka.
+    func tabSource(for app: AppItem) -> (key: String, tabs: [BrowserTab])? {
+        if let tabs = browserTabs[app.bundleID] { return (app.bundleID, tabs) }
+        guard Browsers.isChromium(app.bundleID),
+              apps.filter({ Browsers.isChromium($0.bundleID) }).count == 1 else { return nil }
+        let known = Set(apps.map(\.bundleID))
+        guard let orphan = browserTabs.first(where: { !known.contains($0.key) }) else { return nil }
+        return (orphan.key, orphan.value)
+    }
+
+    var openedAppItem: AppItem? {
+        openedApp.flatMap { pid in apps.first { $0.id == pid } }
+    }
+
+    /// Komponen sistem yang punya jendela tapi bukan sesuatu yang ingin dibagikan.
+    private static let hiddenBundles: Set<String> = [
+        "com.apple.AutoFillPanelService", "com.apple.dock", "com.apple.WindowManager",
+        "com.apple.controlcenter", "com.apple.notificationcenterui", "com.apple.Spotlight",
+        "com.apple.systemuiserver", "com.apple.loginwindow", "com.apple.TextInputMenuAgent",
+        "com.apple.TextInputSwitcher", "com.apple.screencaptureui", "com.apple.wallpaper.agent",
+        "com.apple.universalcontrol", "com.apple.UserNotificationCenter",
+    ]
+
+    /// Saringan ala pemilih screen share (Discord/Chrome/Zoom): hanya jendela aplikasi biasa
+    /// (yang punya ikon di Dock), di lapisan normal, berukuran wajar, dan sedang tampil atau berjudul.
+    private static func isShareable(_ window: SCWindow, app: SCRunningApplication, me: String?) -> Bool {
+        let bundle = app.bundleIdentifier
+        guard window.windowLayer == 0,
+              window.frame.width >= 160, window.frame.height >= 120,
+              bundle != me, !bundle.isEmpty, !hiddenBundles.contains(bundle)
+        else { return false }
+        // Aplikasi latar belakang (agen, layanan seperti AutoFill) tidak punya ikon di Dock.
+        guard NSRunningApplication(processIdentifier: app.processID)?.activationPolicy == .regular else { return false }
+        // Jendela tanpa judul hanya boleh bila sedang tampil (bukan jendela tersembunyi milik aplikasi).
+        return !(window.title ?? "").isEmpty || window.isOnScreen
+    }
+
+    /// Aplikasi yang bisa dibuka lebih dalam: punya beberapa jendela, atau tab browser.
+    func hasChildren(_ app: AppItem) -> Bool {
+        tabSource(for: app) != nil || app.windows.count > 1 || Browsers.isChromium(app.bundleID)
+    }
+
+    /// Teks ringkas untuk sumber yang sedang dipilih.
+    var selectionLabel: String? {
+        guard let source = selectedSource else { return nil }
+        switch source {
+        case .display(let id):
+            return displays.first { $0.id == id }.map { "Layar penuh · \($0.name)" }
+        case .app(let pid):
+            return apps.first { $0.id == pid }.map { "Seluruh aplikasi · \($0.name)" }
+        case .window(let wid):
+            return apps.flatMap(\.windows).first { $0.id == wid }.map { "Jendela · \($0.title)" }
+        case .tab(let bundle, let tabID):
+            return browserTabs[bundle]?.first { $0.id == tabID }.map { "Tab · \($0.title)" }
+        }
+    }
+
+    static func thumbKey(_ source: SourceID) -> String { String(describing: source) }
+
+    /// Buang gambar milik layar/aplikasi/jendela yang sudah tidak ada, supaya memori tidak menumpuk.
+    private func pruneThumbnails() {
+        var alive = Set(displays.map { Self.thumbKey(.display($0.id)) })
+        for app in apps {
+            alive.insert(Self.thumbKey(.app(app.id)))
+            for window in app.windows { alive.insert(Self.thumbKey(.window(window.id))) }
+        }
+        let dead = thumbnails.keys.filter { !alive.contains($0) }
+        for key in dead { thumbnails[key] = nil }
+    }
+
+    func thumbnail(_ source: SourceID) -> NSImage? { thumbnails[Self.thumbKey(source)] }
+
+    /// Ambil gambar kecil tiap layar & jendela (macOS 14+). Dibatasi supaya tidak terus-menerus.
+    private func refreshThumbnails() {
+        guard #available(macOS 14.0, *) else { return }
+        guard Date().timeIntervalSince(thumbsAt) > 1.5 else { return }
+        thumbsAt = Date()
+        thumbTask?.cancel()
+        let displays = self.displays
+        let apps = self.apps
+        let me = shareable?.applications.filter { $0.bundleIdentifier == Bundle.main.bundleIdentifier } ?? []
+        thumbTask = Task {
+            for item in displays {
+                if Task.isCancelled { return }
+                let filter = SCContentFilter(display: item.display, excludingApplications: me, exceptingWindows: [])
+                let size = CGSize(width: item.display.width, height: item.display.height)
+                if let image = await Self.snapshot(filter, size: size) {
+                    thumbnails[Self.thumbKey(.display(item.id))] = image
+                }
+            }
+            for app in apps {
+                for window in app.windows {
+                    if Task.isCancelled { return }
+                    let filter = SCContentFilter(desktopIndependentWindow: window.window)
+                    if let image = await Self.snapshot(filter, size: window.window.frame.size) {
+                        thumbnails[Self.thumbKey(.window(window.id))] = image
+                    }
+                }
+                // Kartu aplikasi memakai gambar jendela terbesarnya.
+                if let biggest = Self.biggestWindow(app), let image = thumbnails[Self.thumbKey(.window(biggest.id))] {
+                    thumbnails[Self.thumbKey(.app(app.id))] = image
+                }
+            }
+        }
+    }
+
+    @available(macOS 14.0, *)
+    private static func snapshot(_ filter: SCContentFilter, size: CGSize) async -> NSImage? {
+        guard size.width > 1, size.height > 1 else { return nil }
+        let config = SCStreamConfiguration()
+        let width = 360.0
+        config.width = Int(width)
+        config.height = max(Int(width * size.height / size.width), 2)
+        config.showsCursor = false
+        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        else { return nil }
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
+    private static func biggestWindow(_ app: AppItem) -> WindowItem? {
+        app.windows.max {
+            $0.window.frame.width * $0.window.frame.height < $1.window.frame.width * $1.window.frame.height
+        }
+    }
+
+    func isAvailable(_ source: SourceID) -> Bool {
+        switch source {
+        case .display(let id): return displays.contains { $0.id == id }
+        case .app(let pid): return apps.contains { $0.id == pid }
+        case .window(let wid): return apps.contains { $0.windows.contains { $0.id == wid } }
+        case .tab(let bundle, let tabID): return browserTabs[bundle]?.contains { $0.id == tabID } ?? false
+        }
+    }
+
+    func updateTabs(bundle: String, tabs: [BrowserTab]?) {
+        defer { refreshBridgeInfo() }
+        if let tabs {
+            browserTabs[bundle] = tabs.sorted { ($0.windowID, $0.index) < ($1.windowID, $1.index) }
+        } else {
+            browserTabs[bundle] = nil
+        }
+        if let selected = selectedSource, case .tab = selected, !isAvailable(selected) {
+            selectedSource = nil
+        }
+    }
+
+    private static func screen(for displayID: CGDirectDisplayID) -> NSScreen? {
+        NSScreen.screens.first {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+        }
+    }
+
+    private static func displayName(_ display: SCDisplay, index: Int) -> String {
+        screen(for: display.displayID)?.localizedName ?? "Layar \(index + 1)"
+    }
+
+    /// Layar tempat jendela terbesar aplikasi berada.
+    private func display(for app: AppItem) -> SCDisplay? {
+        if let frame = Self.biggestWindow(app)?.window.frame {
+            let mid = CGPoint(x: frame.midX, y: frame.midY)
+            if let hit = displays.first(where: { $0.display.frame.contains(mid) }) { return hit.display }
+        }
+        return displays.first?.display
+    }
+
+    /// Filter + ukuran (point) + skala, dengan skala diturunkan sesuai pilihan resolusi.
+    func captureFilter(for source: SourceID) -> (SCContentFilter, CGSize, CGFloat)? {
+        guard let native = nativeCaptureFilter(for: source) else { return nil }
+        let (filter, size, scale) = native
+        guard let maxHeight = resolution.maxHeight, size.height * scale > maxHeight else { return native }
+        return (filter, size, maxHeight / max(size.height, 1))
+    }
+
+    /// Filter ScreenCaptureKit + ukuran (point) + skala asli untuk sumber video.
+    private func nativeCaptureFilter(for source: SourceID) -> (SCContentFilter, CGSize, CGFloat)? {
+        let maxScale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        switch source {
+        case .display(let id):
+            guard let item = displays.first(where: { $0.id == id }) else { return nil }
+            // Semua jendela Memoir (termasuk kilatan border penanda) tidak ikut terekam.
+            // Bila diaktifkan di Pengaturan, hanya panel notch yang dikecualikan sehingga ikut terekam.
+            let me = shareable?.applications.filter { $0.bundleIdentifier == Bundle.main.bundleIdentifier } ?? []
+            var notch: [SCWindow] = []
+            if notchInRecording, notchWindowID != 0, let windows = shareable?.windows {
+                notch = windows.filter { $0.windowID == notchWindowID }
+            }
+            let filter = SCContentFilter(display: item.display, excludingApplications: me, exceptingWindows: notch)
+            let size = CGSize(width: item.display.width, height: item.display.height)
+            return (filter, size, Self.screen(for: id)?.backingScaleFactor ?? maxScale)
+        case .app(let pid):
+            guard let item = apps.first(where: { $0.id == pid }), let target = display(for: item) else { return nil }
+            let filter = SCContentFilter(display: target, including: [item.app], exceptingWindows: [])
+            let size = CGSize(width: target.width, height: target.height)
+            return (filter, size, Self.screen(for: target.displayID)?.backingScaleFactor ?? maxScale)
+        case .window(let wid):
+            guard let item = apps.flatMap(\.windows).first(where: { $0.id == wid }) else { return nil }
+            return (SCContentFilter(desktopIndependentWindow: item.window), item.window.frame.size, maxScale)
+        case .tab:
+            return nil
+        }
+    }
+
+    /// Judul tab/jendela/aplikasi yang aman dipakai sebagai nama file.
+    func contextTitle(for source: SourceID?) -> String? {
+        guard let source else { return nil }
+        let raw: String?
+        switch source {
+        case .display: raw = nil
+        case .app(let pid): raw = apps.first { $0.id == pid }?.name
+        case .window(let wid): raw = apps.flatMap(\.windows).first { $0.id == wid }?.title
+        case .tab(let bundle, let tabID): raw = browserTabs[bundle]?.first { $0.id == tabID }?.title
+        }
+        guard var title = raw else { return nil }
+        title = title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        title = title.components(separatedBy: .newlines).joined(separator: " ")
+        title = title.split(separator: " ").joined(separator: " ")
+        if title.count > 60 { title = String(title.prefix(60)).trimmingCharacters(in: .whitespaces) + "…" }
+        title = title.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+        return title.isEmpty ? nil : title
+    }
+
+    // MARK: - Mikrofon
+
+    func refreshMics() {
+        let defaultUID = AudioDevices.defaultInputUID()
+        var found = AudioDevices.inputs().map {
+            MicDevice(id: $0.uid, name: $0.name, icon: AudioDevices.icon(for: $0), isDefault: $0.uid == defaultUID)
+        }
+        // Cadangan bila Core Audio tidak mengembalikan apa pun.
+        if found.isEmpty, let mic = AVCaptureDevice.default(for: .audio) {
+            found = [MicDevice(id: mic.uniqueID, name: mic.localizedName, isDefault: true)]
+        }
+        // Mic default sistem paling atas.
+        mics = found.sorted { ($0.isDefault ? 0 : 1, $0.name) < ($1.isDefault ? 0 : 1, $1.name) }
+        micScanID += 1
+
+        // Buang pilihan yang perangkatnya sudah tidak ada; kalau kosong, pakai mic default sistem.
+        let available = Set(mics.map(\.id))
+        let kept = selectedMicIDs.filter { available.contains($0) }
+        if kept.isEmpty {
+            let fallback = mics.first(where: \.isDefault)?.id
+            let id = fallback.flatMap { available.contains($0) ? $0 : nil } ?? mics.first?.id
+            selectedMicIDs = id.map { [$0] } ?? []
+        } else if kept != selectedMicIDs {
+            selectedMicIDs = kept
+        }
+    }
+
+    /// Pindai ulang, lalu kembali ke satu mic saja: mic default sistem.
+    func resetMics() {
+        guard phase == .idle else { return }
+        refreshMics()
+        if let id = mics.first(where: \.isDefault)?.id ?? mics.first?.id {
+            selectedMicIDs = [id]
+        }
+    }
+
+    func toggleMic(_ id: String) {
+        guard phase == .idle else { return }
+        if let i = selectedMicIDs.firstIndex(of: id) {
+            guard selectedMicIDs.count > 1 else { return }   // minimal satu mic
+            selectedMicIDs.remove(at: i)
+        } else {
+            selectedMicIDs.append(id)
+        }
+    }
+}

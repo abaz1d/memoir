@@ -17,14 +17,7 @@ enum PostProcessor {
             return final
         } catch {
             try? fm.removeItem(at: final)
-            let fallback = final.deletingPathExtension().appendingPathExtension("mov")
-            try? fm.removeItem(at: fallback)
-            do {
-                try fm.moveItem(at: raw, to: fallback)
-                return fallback
-            } catch {
-                return raw
-            }
+            return moveFallback(raw, to: final.deletingPathExtension().appendingPathExtension("mov"))
         }
     }
 
@@ -43,37 +36,12 @@ enum PostProcessor {
 
         // 1) Mix semua track audio jadi satu file AAC.
         let audioOnly = AVMutableComposition()
-        for track in audioTracks {
-            let range = try await track.load(.timeRange)
-            guard range.duration > .zero,
-                  let target = audioOnly.addMutableTrack(withMediaType: .audio,
-                                                         preferredTrackID: kCMPersistentTrackID_Invalid)
-            else { continue }
-            try target.insertTimeRange(range, of: track, at: range.start)
-        }
-        guard let mixSession = AVAssetExportSession(asset: audioOnly, presetName: AVAssetExportPresetAppleM4A) else {
-            throw Failure()
-        }
-        try? FileManager.default.removeItem(at: mixURL)
-        try await run(mixSession, to: mixURL, type: .m4a)
+        try await insertAudioTracks(audioTracks.map { ($0, CMTime.zero) }, into: audioOnly)
+        try await exportM4A(audioOnly, to: mixURL)
 
         // 2) Video asli (tanpa re-encode) + audio hasil mix -> .mp4
-        let mixAsset = AVURLAsset(url: mixURL)
-        guard let mixTrack = try await mixAsset.loadTracks(withMediaType: .audio).first else { throw Failure() }
-        let mixRange = try await mixTrack.load(.timeRange)
         let videoRange = try await video.load(.timeRange)
-
-        let output = AVMutableComposition()
-        guard let outVideo = output.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-              let outAudio = output.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-        else { throw Failure() }
-        try outVideo.insertTimeRange(videoRange, of: video, at: videoRange.start)
-        try outAudio.insertTimeRange(mixRange, of: mixTrack, at: .zero)
-
-        guard let session = AVAssetExportSession(asset: output, presetName: AVAssetExportPresetPassthrough) else {
-            throw Failure()
-        }
-        try await run(session, to: final, type: .mp4)
+        try await muxVideo(video, range: videoRange, videoAt: videoRange.start, audioFrom: mixURL, to: final)
     }
 
     // MARK: - Online, cuma audio
@@ -87,9 +55,7 @@ enum PostProcessor {
             try? fm.removeItem(at: raw)
             return final
         }
-        let fallback = final.deletingPathExtension().appendingPathExtension("mov")
-        try? fm.removeItem(at: fallback)
-        return (try? fm.moveItem(at: raw, to: fallback)) != nil ? fallback : raw
+        return moveFallback(raw, to: final.deletingPathExtension().appendingPathExtension("mov"))
     }
 
     // MARK: - Voice memo
@@ -97,19 +63,15 @@ enum PostProcessor {
     /// Mengubah .mov sementara (satu track per mic) jadi file .m4a sesuai pilihan hasil.
     /// `base` = folder + nama dasar tanpa ekstensi. Selalu mengembalikan minimal satu file.
     static func finalizeMemo(raw: URL, base: URL, names: [String], output: MemoOutput) async -> [URL] {
-        let fm = FileManager.default
-        func file(_ suffix: String) -> URL {
-            base.deletingLastPathComponent().appendingPathComponent(base.lastPathComponent + suffix)
-        }
         var results: [URL] = []
         let tracks = (try? await AVURLAsset(url: raw).loadTracks(withMediaType: .audio)) ?? []
 
         if tracks.count == 1 {
-            let url = file(" (memo).m4a")
+            let url = withSuffix(base, " (memo).m4a")
             if (try? await exportAudio(tracks, to: url, mix: false)) != nil { results.append(url) }
         } else if tracks.count > 1 {
             if output != .terpisah {
-                let url = file(" (memo).m4a")
+                let url = withSuffix(base, " (memo).m4a")
                 if (try? await exportAudio(tracks, to: url, mix: true)) != nil { results.append(url) }
             }
             if output != .gabung {
@@ -119,7 +81,7 @@ enum PostProcessor {
                     name = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
                     used[name, default: 0] += 1
                     if used[name]! > 1 { name += " \(used[name]!)" }
-                    let url = file(" (memo - \(name)).m4a")
+                    let url = withSuffix(base, " (memo - \(name)).m4a")
                     if (try? await exportAudio([track], to: url, mix: false)) != nil { results.append(url) }
                 }
             }
@@ -127,36 +89,10 @@ enum PostProcessor {
 
         if results.isEmpty {
             // Gagal diproses: simpan file mentahnya supaya rekaman tidak hilang.
-            let fallback = file(" (memo).mov")
-            try? fm.removeItem(at: fallback)
-            if (try? fm.moveItem(at: raw, to: fallback)) != nil { return [fallback] }
-            return [raw]
+            return [moveFallback(raw, to: withSuffix(base, " (memo).mov"))]
         }
-        try? fm.removeItem(at: raw)
+        try? FileManager.default.removeItem(at: raw)
         return results
-    }
-
-    private static func exportAudio(_ tracks: [AVAssetTrack], to url: URL, mix: Bool) async throws {
-        let composition = AVMutableComposition()
-        for track in tracks {
-            let range = try await track.load(.timeRange)
-            guard range.duration > .zero,
-                  let target = composition.addMutableTrack(withMediaType: .audio,
-                                                           preferredTrackID: kCMPersistentTrackID_Invalid)
-            else { continue }
-            try target.insertTimeRange(range, of: track, at: range.start)
-        }
-        try? FileManager.default.removeItem(at: url)
-        // Satu track: salin apa adanya (tanpa encode ulang). Beberapa track: AppleM4A sekaligus me-mix.
-        if !mix, let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough),
-           (try? await run(session, to: url, type: .m4a)) != nil {
-            return
-        }
-        try? FileManager.default.removeItem(at: url)
-        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
-            throw Failure()
-        }
-        try await run(session, to: url, type: .m4a)
     }
 
     // MARK: - Tab browser (direkam ekstensi Chrome)
@@ -166,13 +102,10 @@ enum PostProcessor {
     /// `micOffset`: berapa detik mic mulai merekam setelah rekaman tab dimulai.
     static func finalizeTab(tab: URL?, ext: String, mic: URL?, micOffset: Double, base: URL) async -> [URL] {
         let fm = FileManager.default
-        func file(_ suffix: String) -> URL {
-            base.deletingLastPathComponent().appendingPathComponent(base.lastPathComponent + suffix)
-        }
 
         // Tab, cuma audio: suara tab (+ mic) -> satu .m4a.
         if let tab, ext == "m4a" {
-            let final = file(" (audio).m4a")
+            let final = withSuffix(base, " (audio).m4a")
             try? fm.removeItem(at: final)
             if (try? await mixTabAudio(tab: tab, mic: mic, micOffset: micOffset, to: final)) != nil {
                 try? fm.removeItem(at: tab)
@@ -183,7 +116,7 @@ enum PostProcessor {
         }
 
         if let tab, let mic, ext == "mp4" {
-            let final = file(".mp4")
+            let final = withSuffix(base, ".mp4")
             let mixURL = fm.temporaryDirectory.appendingPathComponent("memoir-mix-\(UUID().uuidString).m4a")
             try? fm.removeItem(at: final)
             let merged = (try? await mergeTab(tab: tab, mic: mic, micOffset: micOffset, mixURL: mixURL, final: final)) != nil
@@ -198,20 +131,17 @@ enum PostProcessor {
 
         var results: [URL] = []
         if let tab {
-            let dest = file(ext == "m4a" ? " (audio).m4a" : ".\(ext)")
-            try? fm.removeItem(at: dest)
-            if (try? fm.moveItem(at: tab, to: dest)) != nil { results.append(dest) } else { results.append(tab) }
+            let dest = withSuffix(base, ext == "m4a" ? " (audio).m4a" : ".\(ext)")
+            results.append(moveFallback(tab, to: dest))
         }
         if let mic {
-            let dest = file(" (mic).m4a")
+            let dest = withSuffix(base, " (mic).m4a")
             let tracks = (try? await AVURLAsset(url: mic).loadTracks(withMediaType: .audio)) ?? []
             if !tracks.isEmpty, (try? await exportAudio(tracks, to: dest, mix: tracks.count > 1)) != nil {
                 try? fm.removeItem(at: mic)
                 results.append(dest)
             } else {
-                let fallback = file(" (mic).mov")
-                try? fm.removeItem(at: fallback)
-                if (try? fm.moveItem(at: mic, to: fallback)) != nil { results.append(fallback) }
+                results.append(moveFallback(mic, to: withSuffix(base, " (mic).mov")))
             }
         }
         return results
@@ -219,29 +149,12 @@ enum PostProcessor {
 
     private static func mergeTab(tab: URL, mic: URL, micOffset: Double, mixURL: URL, final: URL) async throws {
         guard let video = try await AVURLAsset(url: tab).loadTracks(withMediaType: .video).first else { throw Failure() }
-
         // 1) Suara tab + mic dicampur jadi satu AAC.
         try await mixTabAudio(tab: tab, mic: mic, micOffset: micOffset, to: mixURL)
-
         // 2) Video tab (tanpa re-encode) + audio campuran -> .mp4
-        guard let mixTrack = try await AVURLAsset(url: mixURL).loadTracks(withMediaType: .audio).first else {
-            throw Failure()
-        }
-        let mixRange = try await mixTrack.load(.timeRange)
         let videoRange = try await video.load(.timeRange)
         guard videoRange.duration > .zero else { throw Failure() }
-
-        let output = AVMutableComposition()
-        guard let outVideo = output.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-              let outAudio = output.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-        else { throw Failure() }
-        try outVideo.insertTimeRange(videoRange, of: video, at: .zero)
-        try outAudio.insertTimeRange(mixRange, of: mixTrack, at: .zero)
-
-        guard let session = AVAssetExportSession(asset: output, presetName: AVAssetExportPresetPassthrough) else {
-            throw Failure()
-        }
-        try await run(session, to: final, type: .mp4)
+        try await muxVideo(video, range: videoRange, videoAt: .zero, audioFrom: mixURL, to: final)
     }
 
     /// Campur suara tab + mic (mic digeser `micOffset` detik, sesuai jeda mulainya) jadi satu .m4a.
@@ -253,19 +166,8 @@ enum PostProcessor {
 
         let audioMix = AVMutableComposition()
         let offset = CMTime(seconds: max(micOffset, 0), preferredTimescale: 48_000)
-        for (track, shift) in tabAudio.map({ ($0, CMTime.zero) }) + micAudio.map({ ($0, offset) }) {
-            let range = try await track.load(.timeRange)
-            guard range.duration > .zero,
-                  let target = audioMix.addMutableTrack(withMediaType: .audio,
-                                                        preferredTrackID: kCMPersistentTrackID_Invalid)
-            else { continue }
-            try target.insertTimeRange(range, of: track, at: range.start + shift)
-        }
-        guard let session = AVAssetExportSession(asset: audioMix, presetName: AVAssetExportPresetAppleM4A) else {
-            throw Failure()
-        }
-        try? FileManager.default.removeItem(at: url)
-        try await run(session, to: url, type: .m4a)
+        try await insertAudioTracks(tabAudio.map { ($0, .zero) } + micAudio.map { ($0, offset) }, into: audioMix)
+        try await exportM4A(audioMix, to: url)
     }
 
     // MARK: - Potong awal/akhir
@@ -286,6 +188,69 @@ enum PostProcessor {
         }
         try? FileManager.default.removeItem(at: dest)
         try await run(session, to: dest, type: type)
+    }
+
+    // MARK: - Helper bersama
+
+    private static func withSuffix(_ base: URL, _ suffix: String) -> URL {
+        base.deletingLastPathComponent().appendingPathComponent(base.lastPathComponent + suffix)
+    }
+
+    private static func moveFallback(_ raw: URL, to fallback: URL) -> URL {
+        let fm = FileManager.default
+        try? fm.removeItem(at: fallback)
+        return (try? fm.moveItem(at: raw, to: fallback)) != nil ? fallback : raw
+    }
+
+    private static func insertAudioTracks(_ items: [(track: AVAssetTrack, shift: CMTime)],
+                                          into composition: AVMutableComposition) async throws {
+        for (track, shift) in items {
+            let range = try await track.load(.timeRange)
+            guard range.duration > .zero,
+                  let target = composition.addMutableTrack(withMediaType: .audio,
+                                                           preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { continue }
+            try target.insertTimeRange(range, of: track, at: range.start + shift)
+        }
+    }
+
+    private static func exportAudio(_ tracks: [AVAssetTrack], to url: URL, mix: Bool) async throws {
+        let composition = AVMutableComposition()
+        try await insertAudioTracks(tracks.map { ($0, .zero) }, into: composition)
+        try? FileManager.default.removeItem(at: url)
+        // Satu track: salin apa adanya (tanpa encode ulang). Beberapa track: AppleM4A sekaligus me-mix.
+        if !mix, let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough),
+           (try? await run(session, to: url, type: .m4a)) != nil {
+            return
+        }
+        try await exportM4A(composition, to: url)
+    }
+
+    private static func exportM4A(_ composition: AVAsset, to url: URL) async throws {
+        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
+            throw Failure()
+        }
+        try? FileManager.default.removeItem(at: url)
+        try await run(session, to: url, type: .m4a)
+    }
+
+    private static func muxVideo(_ video: AVAssetTrack, range videoRange: CMTimeRange, videoAt: CMTime,
+                                 audioFrom mixURL: URL, to final: URL) async throws {
+        guard let mixTrack = try await AVURLAsset(url: mixURL).loadTracks(withMediaType: .audio).first else {
+            throw Failure()
+        }
+        let mixRange = try await mixTrack.load(.timeRange)
+        let output = AVMutableComposition()
+        guard let outVideo = output.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
+              let outAudio = output.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { throw Failure() }
+        try outVideo.insertTimeRange(videoRange, of: video, at: videoAt)
+        try outAudio.insertTimeRange(mixRange, of: mixTrack, at: .zero)
+
+        guard let session = AVAssetExportSession(asset: output, presetName: AVAssetExportPresetPassthrough) else {
+            throw Failure()
+        }
+        try await run(session, to: final, type: .mp4)
     }
 
     private static func run(_ session: AVAssetExportSession, to url: URL, type: AVFileType) async throws {
