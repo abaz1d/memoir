@@ -86,6 +86,7 @@ extension NotchView {
     // MARK: - Pilih sumber (gaya Discord: Aplikasi / Layar Penuh, kartu bergambar)
 
     private static let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+    private static let twoColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 2)
 
     private func zoomTransition(_ role: PickerZoomRole) -> AnyTransition {
         .modifier(
@@ -230,6 +231,59 @@ extension NotchView {
 
     // MARK: Isi satu aplikasi: jendela dulu; jika > 1 jendela bertab, klik jendela untuk masuk ke daftar tabnya
 
+    /// Kartu horizontal ringkas (Opsi A): thumbnail mini di kiri, judul (+ subteks opsional) di tengah.
+    private func compactSourceRow(selected: Bool, image: NSImage?, icon: AnyView, title: String,
+                                  subtitle: String? = nil, thumbSize: CGSize, showCheckmark: Bool,
+                                  action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Color.white.opacity(0.06)
+                    if let image {
+                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                            .transition(.opacity)
+                    } else {
+                        icon.frame(width: 18, height: 18).opacity(0.65)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.25), value: image != nil)
+                .frame(width: thumbSize.width, height: thumbSize.height)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color.white.opacity(selected ? 0.9 : 0.1), lineWidth: selected ? 1.5 : 0.75))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: subtitle == nil ? 11 : 12, weight: .semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.5))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                if showCheckmark {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(selected ? 0.95 : 0.3))
+                        .padding(.trailing, 2)
+                }
+            }
+            .padding(6)
+            .background(RoundedRectangle(cornerRadius: 9)
+                .fill(selected ? Color.white.opacity(0.14) : Color.white.opacity(0.04)))
+            .overlay(RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(Color.white.opacity(selected ? 0.35 : 0.08), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.notch)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func detailHeader(backTitle: String, icon: AnyView, title: String,
                               backAction: @escaping () -> Void) -> some View {
         HStack(spacing: 6) {
@@ -265,32 +319,63 @@ extension NotchView {
             RoundedScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionLabel(L10n.windowsSectionHeader)
-                    LazyVGrid(columns: Self.gridColumns, spacing: 10) {
-                        let whole = SourceID.app(app.id)
-                        sourceCard(selected: model.selectedSource == whole, image: model.thumbnail(whole),
-                                   icon: appIcon(app), title: L10n.entireAppTitle(app.name)) { _ in
-                            model.selectedSource = whole
-                        }
-                        ForEach(app.windows) { window in
-                            let winTabs = partitions?.byWindowID[window.id] ?? []
-                            let opens = multiWindow && !winTabs.isEmpty
-                            let id = SourceID.window(window.id)
-                            let selected = model.selectedSource == id || (opens && partitions.map { p in
-                                winTabs.contains { SourceID.tab(bundleID: p.key, tabID: $0.id) == model.selectedSource }
-                            } ?? false)
-                            sourceCard(selected: selected, image: model.thumbnail(id),
-                                       icon: symbol("macwindow"), title: window.title,
-                                       badge: opens ? L10n.tabCountBadge(winTabs.count) : nil,
-                                       trackZoom: opens) { anchor in
-                                if opens {
-                                    sourceZoom.isTabSwitch = false
-                                    sourceZoom.windowAnchor = anchor
-                                    sourceZoom.detailZoomsPast = true
-                                    model.openedWindow = window.id
-                                } else {
-                                    model.selectedSource = id
+                    let whole = SourceID.app(app.id)
+                    if multiWindow {
+                        LazyVGrid(columns: Self.gridColumns, spacing: 10) {
+                            sourceCard(selected: model.selectedSource == whole, image: model.thumbnail(whole),
+                                       icon: appIcon(app), title: L10n.entireAppTitle(app.name)) { _ in
+                                model.selectedSource = whole
+                            }
+                            ForEach(app.windows) { window in
+                                let winTabs = partitions?.byWindowID[window.id] ?? []
+                                let opens = !winTabs.isEmpty
+                                let id = SourceID.window(window.id)
+                                let selected = model.selectedSource == id || (opens && partitions.map { p in
+                                    winTabs.contains { SourceID.tab(bundleID: p.key, tabID: $0.id) == model.selectedSource }
+                                } ?? false)
+                                sourceCard(selected: selected, image: model.thumbnail(id),
+                                           icon: symbol("macwindow"), title: window.title,
+                                           badge: opens ? L10n.tabCountBadge(winTabs.count) : nil,
+                                           trackZoom: opens) { anchor in
+                                    if opens {
+                                        sourceZoom.isTabSwitch = false
+                                        sourceZoom.windowAnchor = anchor
+                                        sourceZoom.detailZoomsPast = true
+                                        model.openedWindow = window.id
+                                    } else {
+                                        model.selectedSource = id
+                                    }
                                 }
                             }
+                        }
+                    } else if let window = app.windows.first {
+                        let id = SourceID.window(window.id)
+                        LazyVGrid(columns: Self.twoColumns, spacing: 8) {
+                            compactSourceRow(selected: model.selectedSource == whole,
+                                             image: model.thumbnail(whole),
+                                             icon: appIcon(app),
+                                             title: L10n.entireAppTitle(app.name),
+                                             thumbSize: CGSize(width: 52, height: 34),
+                                             showCheckmark: false) {
+                                model.selectedSource = whole
+                            }
+                            compactSourceRow(selected: model.selectedSource == id,
+                                             image: model.thumbnail(id),
+                                             icon: symbol("macwindow"),
+                                             title: window.title,
+                                             thumbSize: CGSize(width: 52, height: 34),
+                                             showCheckmark: false) {
+                                model.selectedSource = id
+                            }
+                        }
+                    } else {
+                        compactSourceRow(selected: model.selectedSource == whole,
+                                         image: model.thumbnail(whole),
+                                         icon: appIcon(app),
+                                         title: L10n.entireAppTitle(app.name),
+                                         thumbSize: CGSize(width: 78, height: 48),
+                                         showCheckmark: true) {
+                            model.selectedSource = whole
                         }
                     }
 
@@ -328,12 +413,15 @@ extension NotchView {
             RoundedScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionLabel(L10n.singleWindowHeader)
-                    LazyVGrid(columns: Self.gridColumns, spacing: 10) {
-                        let id = SourceID.window(window.id)
-                        sourceCard(selected: model.selectedSource == id, image: model.thumbnail(id),
-                                   icon: symbol("macwindow"), title: L10n.thisWindowTitle) { _ in
-                            model.selectedSource = id
-                        }
+                    let id = SourceID.window(window.id)
+                    compactSourceRow(selected: model.selectedSource == id,
+                                     image: model.thumbnail(id),
+                                     icon: symbol("macwindow"),
+                                     title: L10n.recordWholeWindowTitle,
+                                     subtitle: L10n.recordWholeWindowSubtitle,
+                                     thumbSize: CGSize(width: 78, height: 48),
+                                     showCheckmark: true) {
+                        model.selectedSource = id
                     }
 
                     if let partitions, !windowTabs.isEmpty {

@@ -149,7 +149,12 @@ enum L10n {
     static var windowsSectionHeader: String { tr(id: "Jendela", en: "Windows") }
     static var singleWindowHeader: String { tr(id: "Jendela", en: "Window") }
     static var thisWindowTitle: String { tr(id: "Jendela ini", en: "This window") }
-    static var activeBadge: String { tr(id: "aktif", en: "active") }
+    static var recordWholeWindowTitle: String { tr(id: "Rekam seluruh jendela ini", en: "Record this whole window") }
+    static var recordWholeWindowSubtitle: String {
+        tr(id: "Semua aktivitas tab di jendela ini ikut terekam",
+           en: "All tab activity in this window will be recorded")
+    }
+    static var activeBadge: String { tr(id: "AKTIF", en: "ACTIVE") }
     static func connectPrompt(_ appName: String) -> String {
         tr(id: "Tab \(appName) belum tersambung. Pastikan ekstensi Memoir (folder ChromeExtension) terpasang, lalu klik Hubungkan.",
            en: "\(appName) tabs aren't connected yet. Make sure the Memoir extension (ChromeExtension folder) is installed, then click Connect.")
