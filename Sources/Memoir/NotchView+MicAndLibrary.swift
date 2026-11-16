@@ -99,7 +99,7 @@ extension NotchView {
     @ViewBuilder
     private var micInputMeterRow: some View {
         VStack(spacing: 7) {
-            if model.selectedMicIDs.count > 1, let name = model.previewMicName {
+            if let name = model.previewMicName, (model.mics.count > 1 || model.selectedMicIDs.count > 1) {
                 HStack(spacing: 4) {
                     Image(systemName: "waveform.path.ecg")
                         .font(.system(size: 9))
@@ -120,8 +120,9 @@ extension NotchView {
                         Text(L10n.volumeTitle)
                             .font(.system(size: 11))
                             .foregroundColor(.white.opacity(0.7))
+                            .lineLimit(1)
                     }
-                    .frame(width: 72, alignment: .leading)
+                    .frame(width: 90, alignment: .leading)
 
                     Image(systemName: "mic")
                         .font(.system(size: 9))
@@ -163,8 +164,9 @@ extension NotchView {
                     Text(L10n.intensityTitle)
                         .font(.system(size: 11))
                         .foregroundColor(.white.opacity(0.7))
+                        .lineLimit(1)
                 }
-                .frame(width: 72, alignment: .leading)
+                .frame(width: 90, alignment: .leading)
 
                 if model.micPermission == .authorized {
                     MicLevelMeter(meter: model.micPreviewLevel, active: model.isMicPreviewActive)
@@ -218,6 +220,7 @@ extension NotchView {
     private var libraryList: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
+                PanelBackButton { model.showingLibrary = false }
                 Text(L10n.recordingsTitle).font(.system(size: 14, weight: .semibold))
                 Spacer(minLength: 0)
                 SegmentedPill(options: LibraryFilter.allCases,

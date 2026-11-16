@@ -105,12 +105,12 @@ struct NotchView: View {
                     ProgressView().controlSize(.small).scaleEffect(0.6)
                 } else {
                     if model.isPaused {
-                        Image(systemName: "pause.fill").font(.system(size: 9)).foregroundColor(.orange)
+                        Image(systemName: "pause.fill").font(.system(size: 9)).foregroundColor(.white.opacity(0.85))
                     } else {
-                        BlinkingDot(color: .red, size: 8, active: model.blinkIndicator)
+                        BlinkingDot(color: .red, size: 8)
                     }
                     if model.isMuted && model.activeUsesMic {
-                        Image(systemName: "mic.slash.fill").font(.system(size: 10)).foregroundColor(.orange)
+                        Image(systemName: "mic.slash.fill").font(.system(size: 10)).foregroundColor(.white.opacity(0.7))
                             .modifier(Pulse(active: model.mutedSpeech))
                     }
                 }
@@ -145,10 +145,10 @@ struct NotchView: View {
         Group {
             if let mark = model.markFlash {
                 Label(mark.timeText, systemImage: "mappin")
-                    .foregroundColor(.green)
+                    .foregroundColor(.white)
             } else if model.mutedSpeech {
                 Text(L10n.mutedSpeechCollapsed)
-                    .foregroundColor(.orange)
+                    .foregroundColor(.white)
                     .modifier(Pulse(active: true))
             } else {
                 Text(model.phase == .saving ? L10n.savingShort
@@ -193,6 +193,8 @@ struct NotchView: View {
                         SettingsPanel(model: model).transition(.opacity)
                     } else if model.showingLibrary {
                         libraryContent.transition(.opacity)
+                    } else if model.showingMirror {
+                        MirrorPanel(model: model).transition(.opacity)
                     } else {
                         idleContent.transition(.opacity)
                     }
@@ -374,15 +376,8 @@ struct NotchView: View {
 
     /// Online: ikutkan mic Anda juga (default mati).
     private var onlineMicButton: some View {
-        NotchActionButton(fill: model.onlineMic ? Color.accentColor : Color.white.opacity(0.12), compact: true) {
+        controlIcon(model.onlineMic ? "mic.fill" : "mic.slash", on: model.onlineMic) {
             model.onlineMic.toggle()
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: model.onlineMic ? "mic.fill" : "mic.slash.fill")
-                Text(model.onlineMic ? L10n.onlineMicOn : L10n.onlineMicOff)
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .foregroundColor(model.onlineMic ? .white : .white.opacity(0.65))
         }
         .accessibilityLabel(model.onlineMic ? L10n.onlineMicOnA11y : L10n.onlineMicOffA11y)
         .help(model.onlineMic ? L10n.onlineMicOnHelp : L10n.onlineMicOffHelp)
@@ -399,29 +394,30 @@ struct NotchView: View {
             }
             if model.mutedSpeech {
                 HStack(spacing: 8) {
-                    Image(systemName: "mic.slash.fill").foregroundColor(.orange)
+                    Image(systemName: "mic.slash.fill").foregroundColor(.white.opacity(0.85))
                     Text(L10n.mutedSpeechBanner)
                         .font(.system(size: 12, weight: .medium))
                     Spacer(minLength: 0)
                     Button { model.toggleMute() } label: {
                         Text(L10n.unmute)
                             .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.black)
                             .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.orange))
+                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.9)))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 9).fill(Color.orange.opacity(0.18)))
+                .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.1)))
                 .modifier(Pulse(active: true))
                 .transition(.opacity)
             }
             HStack(spacing: 8) {
                 if model.isPaused {
-                    Image(systemName: "pause.fill").font(.system(size: 11)).foregroundColor(.orange)
+                    Image(systemName: "pause.fill").font(.system(size: 11)).foregroundColor(.white.opacity(0.85))
                 } else {
-                    BlinkingDot(color: .red, size: 10, active: model.blinkIndicator)
+                    BlinkingDot(color: .red, size: 10)
                 }
                 Text(model.elapsedText)
                     .font(.system(size: 22, weight: .semibold).monospacedDigit())
@@ -436,17 +432,20 @@ struct NotchView: View {
                     .foregroundColor(.white.opacity(0.6))
                     .fixedSize()
             }
+            // Kontrol: tiga ikon netral (jeda, mic, tandai) + satu tombol utama.
             HStack(spacing: 8) {
                 pauseButton
-                micButton(compact: false)
+                micButton(compact: true)
                 pinMarkerButton
-                NotchActionButton(fill: .red) {
+                Spacer(minLength: 8)
+                NotchActionButton(fill: .red, compact: true) {
                     model.stop()
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "stop.fill")
                         Text(L10n.stopAndSave).font(.system(size: 13, weight: .semibold))
                     }
+                    .padding(.horizontal, 6)
                 }
             }
         }
@@ -462,13 +461,8 @@ struct NotchView: View {
     }
 
     private var pinMarkerButton: some View {
-        NotchActionButton(fill: model.markFlash != nil ? Color.green.opacity(0.75) : Color.green.opacity(0.22),
-                          compact: true) {
+        controlIcon("mappin.and.ellipse", on: model.markFlash != nil) {
             model.addMarker()
-        } label: {
-            Image(systemName: "mappin.and.ellipse")
-                .frame(width: 18)
-                .foregroundColor(.white)
         }
         .accessibilityLabel(L10n.markMomentA11y)
         .help(L10n.markMomentHelp)
@@ -483,27 +477,31 @@ struct NotchView: View {
     }
 
     private var pauseButton: some View {
-        NotchActionButton(fill: model.isPaused ? Color.orange.opacity(0.85) : Color.white.opacity(0.18)) {
+        controlIcon(model.isPaused ? "play.fill" : "pause.fill", on: model.isPaused) {
             model.togglePause()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
-                Text(model.isPaused ? L10n.resume : L10n.pause).font(.system(size: 13, weight: .semibold))
-            }
         }
+        .accessibilityLabel(model.isPaused ? L10n.resume : L10n.pause)
+        .help(model.isPaused ? L10n.resume : L10n.pause)
+    }
+
+    /// Tombol ikon bulat netral. Saat aktif (jeda, mute, mic ikut) terisi putih.
+    private func controlIcon(_ systemName: String, on: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(on ? .black : .white)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(on ? Color.white.opacity(0.9) : Color.white.opacity(0.14)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.15), value: on)
     }
 
     private func micButton(compact: Bool) -> some View {
         let muted = !model.activeUsesMic || model.isMuted
-        return NotchActionButton(fill: muted ? Color.orange.opacity(0.85) : Color.white.opacity(0.18), compact: compact) {
+        return controlIcon(muted ? "mic.slash.fill" : "mic.fill", on: muted) {
             model.toggleMute()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: muted ? "mic.slash.fill" : "mic.fill")
-                if !compact {
-                    Text(muted ? L10n.unmute : L10n.mute).font(.system(size: 13, weight: .semibold))
-                }
-            }
         }
         .disabled(!model.canToggleMicDuringRecording)
         .opacity(model.canToggleMicDuringRecording ? 1 : 0.45)
@@ -521,13 +519,13 @@ struct NotchView: View {
                 Spacer(minLength: 0)
             }
             if model.phase == .idle {
-                let inPanel = model.showingLibrary || model.showingSettings
+                let inPanel = model.showingLibrary || model.showingSettings || model.showingMirror
                 Button { model.isPinned.toggle() } label: {
                     Image(systemName: model.isPinned ? "pin.fill" : "pin")
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(model.isPinned ? .accentColor : .white.opacity(0.7))
+                        .foregroundColor(model.isPinned ? .black : .white.opacity(0.7))
                         .frame(width: 24, height: 24)
-                        .background(Circle().fill(model.isPinned ? Color.accentColor.opacity(0.22) : Color.white.opacity(0.12)))
+                        .background(Circle().fill(model.isPinned ? Color.white.opacity(0.9) : Color.white.opacity(0.12)))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -535,6 +533,17 @@ struct NotchView: View {
                 .help(model.isPinned ? L10n.pinnedHelp : L10n.pinA11y)
 
                 if !inPanel {
+                    Button { model.showingMirror = true } label: {
+                        Image(systemName: "person.crop.square")
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(Color.white.opacity(0.12)))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.mirrorTitle)
+                    .help(L10n.mirrorHelp)
+
                     Button { model.showingSettings = true } label: {
                         Image(systemName: "gearshape")
                             .font(.system(size: 11, weight: .medium))
@@ -546,22 +555,18 @@ struct NotchView: View {
                     .accessibilityLabel(L10n.settingsTitle)
                     .help(L10n.settingsTitle)
                 }
-                Button {
-                    if inPanel {
-                        model.showingLibrary = false
-                        model.showingSettings = false
-                    } else {
-                        model.showingLibrary = true
+                // Kembali dari Rekaman/Pengaturan/Cermin lewat tombol ‹ di kiri judul panel.
+                if !inPanel {
+                    Button { model.showingLibrary = true } label: {
+                        Label(L10n.recordingsTitle, systemImage: "list.bullet")
+                            .font(.system(size: 10, weight: .medium))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Capsule().fill(Color.white.opacity(0.12)))
+                            .contentShape(Capsule())
                     }
-                } label: {
-                    Label(inPanel ? L10n.backTitle : L10n.recordingsTitle, systemImage: inPanel ? "chevron.left" : "list.bullet")
-                        .font(.system(size: 10, weight: .medium))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Capsule().fill(Color.white.opacity(0.12)))
-                        .contentShape(Capsule())
+                    .buttonStyle(.plain)
+                    .fixedSize()
                 }
-                .buttonStyle(.plain)
-                .fixedSize()
             }
         }
     }
@@ -574,12 +579,11 @@ struct NotchView: View {
             "allow", "cannot", "can't", "cancelled", "canceled", "lost", "empty", "select "
         ]
         let isWarning = warningTokens.contains { lower.contains($0) }
-        let tint: Color = isWarning ? .orange : .green
         let icon = isWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
         return HStack(spacing: 5) {
             Image(systemName: icon)
                 .font(.system(size: 10))
-                .foregroundColor(tint)
+                .foregroundColor(.white.opacity(isWarning ? 0.9 : 0.7))
             MarqueeText(text: text, font: .system(size: 10), color: .white.opacity(0.85))
             Button { model.message = nil } label: {
                 Image(systemName: "xmark")
@@ -592,6 +596,6 @@ struct NotchView: View {
             .accessibilityLabel(L10n.dismissBannerA11y)
         }
         .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(Capsule().fill(tint.opacity(0.14)))
+        .background(Capsule().fill(Color.white.opacity(isWarning ? 0.14 : 0.08)))
     }
 }

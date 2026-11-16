@@ -170,7 +170,7 @@ enum L10n {
     }
 
     static var startRecording: String { tr(id: "Mulai Rekam", en: "Start Recording") }
-    static var stopAndSave: String { tr(id: "Stop & Simpan", en: "Stop & Save") }
+    static var stopAndSave: String { tr(id: "Selesai", en: "Finish") }
     static var pause: String { tr(id: "Jeda", en: "Pause") }
     static var resume: String { tr(id: "Lanjut", en: "Resume") }
     static var cancel: String { tr(id: "Batal", en: "Cancel") }
@@ -231,6 +231,16 @@ enum L10n {
     static var settingsTitle: String { tr(id: "Pengaturan", en: "Settings") }
     static var recordingsTitle: String { tr(id: "Rekaman", en: "Recordings") }
     static var backTitle: String { tr(id: "Kembali", en: "Back") }
+    static var mirrorTitle: String { tr(id: "Cermin", en: "Mirror") }
+    static var mirrorHelp: String { tr(id: "Cermin: lihat diri Anda lewat kamera depan", en: "Mirror: check yourself with the front camera") }
+    static var mirrorNoCamera: String { tr(id: "Kamera tidak ditemukan.", en: "No camera found.") }
+    static var mirrorPermissionPrompt: String {
+        tr(id: "Izinkan akses kamera untuk memakai Cermin.", en: "Allow camera access to use Mirror.")
+    }
+    static var mirrorPermissionDenied: String {
+        tr(id: "Akses kamera belum diizinkan. Aktifkan Memoir di Pengaturan Sistem → Kamera.",
+           en: "Camera access is off. Turn on Memoir in System Settings → Camera.")
+    }
     static var dismissBannerA11y: String { tr(id: "Tutup pesan status", en: "Dismiss status message") }
 
     static var networkOffline: String { "Offline" }
@@ -471,13 +481,6 @@ enum L10n {
         tr(id: "Panel Memoir terlihat di video Layar penuh.",
            en: "Show the Memoir panel in full-display recordings.")
     }
-    static var settingsAutoName: String {
-        tr(id: "Nama file dari judul", en: "Use source title in filename")
-    }
-    static var settingsAutoNameDetail: String {
-        tr(id: "Contoh: Memoir 2026-11-15 22.30.15 · Weekly Sync (Google Meet).mp4",
-           en: "Example: Memoir 2026-11-15 22.30.15 · Weekly Sync (Google Meet).mp4")
-    }
     static var settingsTranscriptSection: String { tr(id: "Transkrip", en: "Transcript") }
     static var settingsTranscriptModeTitle: String { tr(id: "Mode transkrip", en: "Transcription mode") }
     static var settingsTranscriptAccurateDetail: String {
@@ -492,13 +495,6 @@ enum L10n {
     static var transcriptModeFast: String { tr(id: "Cepat", en: "Fast") }
     static var settingsWhileRecordingSection: String {
         tr(id: "Saat merekam", en: "While Recording")
-    }
-    static var settingsBlinkIndicator: String {
-        tr(id: "Indikator berkedip", en: "Blinking indicator")
-    }
-    static var settingsBlinkDetail: String {
-        tr(id: "Titik merah di notch berdenyut pelan.",
-           en: "Gently pulse the red recording dot on the notch.")
     }
     static var settingsMutedAlert: String {
         tr(id: "Peringatan mic ter-mute", en: "Muted mic alert")

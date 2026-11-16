@@ -14,6 +14,7 @@
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSCameraUsageDescription</key><string>Memoir memakai kamera depan untuk fitur Cermin, supaya Anda bisa cek penampilan sebelum meeting. Gambar kamera tidak direkam.</string>
     <key>NSMicrophoneUsageDescription</key><string>Memoir memakai mikrofon untuk merekam suara Anda saat meeting dan voice memo.</string>
 </dict>
 </plist>

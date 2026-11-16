@@ -37,6 +37,20 @@ enum AudioDevices {
         return string(id, kAudioDevicePropertyDeviceUID)
     }
 
+    /// Membaca sample rate nominal perangkat (mis. 16000 untuk Bluetooth HFP, 48000 untuk mic bawaan).
+    static func nominalSampleRate(uid: String) -> Double? {
+        guard let id = deviceID(forUID: uid) else { return nil }
+        for scope in [kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeGlobal] {
+            var addr = address(kAudioDevicePropertyNominalSampleRate, scope: scope)
+            var rate: Float64 = 0
+            var size = UInt32(MemoryLayout<Float64>.size)
+            if AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &rate) == noErr, rate > 0 {
+                return rate
+            }
+        }
+        return nil
+    }
+
     /// Membaca volume input (0...1) dan status apakah perangkat mendukung pengaturan gain input.
     static func inputVolumeState(uid: String) -> (volume: Float, canSet: Bool)? {
         guard let id = deviceID(forUID: uid) else { return nil }

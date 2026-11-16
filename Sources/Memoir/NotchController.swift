@@ -222,9 +222,11 @@ final class NotchController {
             panel.makeFirstResponder(nil)
         }
         setFastTimer(value)
+        // Cermin ditutup saat notch menutup, supaya kamera tidak menyala lagi tanpa sengaja.
+        if !value, model.showingMirror { model.showingMirror = false }
         if value, model.phase == .idle, !model.showingLibrary, !model.showingSettings {
             if model.mode == .tab { model.refreshSources() }
-            if model.mode == .voiceMemo { model.refreshMics() }
+            if model.mode == .voiceMemo { model.refreshMics(syncPreview: false) }
         }
         withAnimation(Motion.spring) {
             model.expanded = value

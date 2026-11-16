@@ -42,8 +42,9 @@ struct SettingsPanel: View {
     @ObservedObject var model: RecorderModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                PanelBackButton { model.showingSettings = false }
                 Text(L10n.settingsTitle).font(.system(size: 14, weight: .semibold))
                 Spacer(minLength: 0)
             }
@@ -53,7 +54,7 @@ struct SettingsPanel: View {
                 VStack(alignment: .leading, spacing: 14) {
                     section(L10n.settingsLanguageSection) {
                         HStack(alignment: .center, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text(L10n.settingsLanguageTitle).font(.system(size: 12, weight: .medium))
                                 Text(L10n.settingsLanguageDetail)
                                     .font(.system(size: 10))
@@ -67,17 +68,16 @@ struct SettingsPanel: View {
                                           title: \.title)
                         }
                     }
+                    sectionDivider
                     section(L10n.settingsRecordingSection) {
                         toggle(L10n.settingsIncludeNotch,
                                detail: L10n.settingsIncludeNotchDetail,
                                isOn: $model.notchInRecording)
-                        toggle(L10n.settingsAutoName,
-                               detail: L10n.settingsAutoNameDetail,
-                               isOn: $model.autoName)
                     }
+                    sectionDivider
                     section(L10n.settingsTranscriptSection) {
                         HStack(alignment: .center, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text(L10n.settingsTranscriptModeTitle).font(.system(size: 12, weight: .medium))
                                 Text(model.transcriptMode == .cepat ? L10n.settingsTranscriptFastDetail
                                                                     : L10n.settingsTranscriptAccurateDetail)
@@ -92,19 +92,20 @@ struct SettingsPanel: View {
                                           title: \.title)
                         }
                     }
+                    sectionDivider
                     section(L10n.settingsWhileRecordingSection) {
-                        toggle(L10n.settingsBlinkIndicator, detail: L10n.settingsBlinkDetail,
-                               isOn: $model.blinkIndicator)
                         toggle(L10n.settingsMutedAlert,
                                detail: L10n.settingsMutedAlertDetail,
                                isOn: $model.mutedAlert)
                         info(L10n.settingsMarkHint)
+                            .padding(.top, 2)
                     }
+                    sectionDivider
                     section(L10n.settingsShortcutsSection) {
                         toggle(L10n.settingsEnableShortcuts, detail: L10n.settingsEnableShortcutsDetail,
                                isOn: $model.shortcutsEnabled)
                         if model.shortcutsEnabled {
-                            VStack(spacing: 4) {
+                            VStack(spacing: 8) {
                                 ForEach(HotKeys.Action.allCases, id: \.self) { action in
                                     HStack {
                                         Text(action.title).font(.system(size: 11))
@@ -116,30 +117,35 @@ struct SettingsPanel: View {
                                         }
                                         Text(HotKeys.combos[action]?.display ?? "")
                                             .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                            .padding(.horizontal, 8).padding(.vertical, 3)
                                             .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.12)))
                                     }
+                                    .padding(.vertical, 1)
                                 }
                             }
+                            .padding(.top, 6)
                         }
                     }
+                    sectionDivider
                     section(L10n.settingsFolderSection) {
                         Button { model.openFolder() } label: {
                             Label(L10n.settingsOpenFolder, systemImage: "folder")
                                 .font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(Capsule().fill(Color.white.opacity(0.12)))
                         }
                         .buttonStyle(.plain)
                     }
+                    sectionDivider
                     // Versi & pembuat, diambil dari Info.plist.
                     Text(L10n.footerCredit(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
                         .font(.system(size: 10))
                         .foregroundColor(.white.opacity(0.4))
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
+                        .padding(.top, 2)
                 }
-                .padding(12)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 16)
             }
             // Mengisi sisa tinggi sampai footer: tidak ada celah kosong di atas footer.
             .frame(maxHeight: .infinity)
@@ -148,18 +154,25 @@ struct SettingsPanel: View {
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
+    private var sectionDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.08))
+            .frame(height: 1)
+    }
+
     private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(title.uppercased())
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundColor(.white.opacity(0.4))
+                .padding(.bottom, 1)
             content()
         }
     }
 
     private func toggle(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 12, weight: .medium))
                 Text(detail)
                     .font(.system(size: 10))

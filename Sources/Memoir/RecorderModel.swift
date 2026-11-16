@@ -9,6 +9,7 @@ struct NotchLayoutKey: Hashable {
     let audioOnly: Bool
     let showingLibrary: Bool
     let showingSettings: Bool
+    let showingMirror: Bool
     let detailOpen: Bool
     let showsPreview: Bool
     let mutedSpeech: Bool
@@ -53,6 +54,7 @@ final class RecorderModel: ObservableObject {
         didSet {
             if showingLibrary {
                 showingSettings = false
+                showingMirror = false
                 reloadLibrary()
             } else {
                 stopPlayback()
@@ -64,10 +66,31 @@ final class RecorderModel: ObservableObject {
     }
     @Published var showingSettings = false {
         didSet {
-            if showingSettings { showingLibrary = false }
+            if showingSettings { showingLibrary = false; showingMirror = false }
             updateMicPreview()
         }
     }
+    /// Cermin: pratinjau kamera depan. Kamera hanya menyala selama panel ini tampil.
+    @Published var showingMirror = false {
+        didSet {
+            if showingMirror {
+                showingLibrary = false
+                showingSettings = false
+                // Notch otomatis disematkan selama Cermin terbuka, supaya tidak menutup sendiri
+                // saat kursor bergeser ke jendela lain.
+                if !isPinned {
+                    isPinned = true
+                    mirrorAutoPinned = true
+                }
+            } else if mirrorAutoPinned {
+                // Hanya melepas pin yang dipasang otomatis; pin buatan Anda sendiri tidak disentuh.
+                isPinned = false
+                mirrorAutoPinned = false
+            }
+            updateMicPreview()
+        }
+    }
+    private var mirrorAutoPinned = false
 
     // Pengaturan (tersimpan)
     /// Notch Memoir ikut terlihat di rekaman Layar penuh.
@@ -77,13 +100,6 @@ final class RecorderModel: ObservableObject {
     /// Mode transkrip (Akurat / Cepat); dibaca WhisperEngine saat transkrip berikutnya dimulai.
     @Published var transcriptMode: TranscriptMode = Prefs.bool("memoir.transcriptFast") ? .cepat : .akurat {
         didSet { Prefs.set("memoir.transcriptFast", transcriptMode == .cepat) }
-    }
-    /// Nama file memakai judul tab/jendela/aplikasi.
-    @Published var autoName = Prefs.bool("memoir.autoName", default: true) {
-        didSet { Prefs.set("memoir.autoName", autoName) }
-    }
-    @Published var blinkIndicator = Prefs.bool("memoir.blink", default: true) {
-        didSet { Prefs.set("memoir.blink", blinkIndicator) }
     }
     /// Peringatan "bicara tapi mic masih mute".
     @Published var mutedAlert = Prefs.bool("memoir.mutedAlert", default: true) {
@@ -190,6 +206,7 @@ final class RecorderModel: ObservableObject {
     @Published var canAdjustMicVolume = false
     var micVolumeObserverRemover: (() -> Void)?
     var observedVolumeMicID: String?
+    var lastMicVolumeWriteAt = Date.distantPast
     let micPreviewLevel = AudioLevel()
     let micMonitor = MicInputMonitor()
     let meter = AudioLevel()
@@ -359,6 +376,7 @@ final class RecorderModel: ObservableObject {
                        audioOnly: audioOnly,
                        showingLibrary: showingLibrary,
                        showingSettings: showingSettings,
+                       showingMirror: showingMirror,
                        detailOpen: openedRecording != nil,
                        showsPreview: showsPreview,
                        mutedSpeech: mutedSpeech,
@@ -387,6 +405,8 @@ final class RecorderModel: ObservableObject {
     private var fallbackExpandedHeight: CGFloat {
         let body: CGFloat
         switch phase {
+        case .idle where showingMirror:
+            body = 380
         case .idle where showingLibrary || showingSettings:
             body = 556
         case .idle:
@@ -525,11 +545,12 @@ final class RecorderModel: ObservableObject {
         let mode = self.mode
         message = nil
         showingLibrary = false
+        showingMirror = false
 
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        // Nama file otomatis dari judul tab/jendela/aplikasi (bila diaktifkan).
-        let titleSuffix = (mode == .tab && autoName) ? (contextTitle(for: selectedSource).map { " · " + $0 } ?? "") : ""
+        // Nama file otomatis menyertakan judul tab/jendela/aplikasi.
+        let titleSuffix = mode == .tab ? (contextTitle(for: selectedSource).map { " · " + $0 } ?? "") : ""
         let base = "Memoir \(stamp.string(from: Date()))" + titleSuffix
         let dir = Self.recordingsDir
 

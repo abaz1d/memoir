@@ -312,7 +312,7 @@ extension RecorderModel {
 
     // MARK: - Mikrofon
 
-    func refreshMics() {
+    func refreshMics(syncPreview: Bool = true) {
         let defaultUID = AudioDevices.defaultInputUID()
         var found = AudioDevices.inputs().map {
             MicDevice(id: $0.uid, name: $0.name, icon: AudioDevices.icon(for: $0), isDefault: $0.uid == defaultUID)
@@ -335,7 +335,7 @@ extension RecorderModel {
         } else if kept != selectedMicIDs {
             selectedMicIDs = kept
         }
-        updateMicPreview()
+        if syncPreview { updateMicPreview() }
     }
 
     /// Pindai ulang, lalu kembali ke satu mic saja: mic default sistem.
@@ -379,6 +379,7 @@ extension RecorderModel {
             && mode == .voiceMemo
             && !showingLibrary
             && !showingSettings
+            && !showingMirror
             && !mics.isEmpty
 
         if showingMicPanel, let targetID = targetPreviewMicID {
@@ -399,13 +400,14 @@ extension RecorderModel {
             Task { @MainActor [weak self] in
                 guard let self, self.isMicPreviewActive else { return }
                 let cur = self.micPreviewLevel.value
-                self.micPreviewLevel.value = raw >= cur ? raw : max(raw, cur * 0.78)
+                self.micPreviewLevel.value = raw >= cur ? raw : max(raw, cur * 0.72)
             }
         }
     }
 
     func setMicInputVolume(_ volume: Float) {
         let clamped = min(max(volume, 0), 1)
+        lastMicVolumeWriteAt = Date()
         micInputVolume = clamped
         guard let uid = targetPreviewMicID else { return }
         _ = AudioDevices.setInputVolume(clamped, uid: uid)
@@ -425,6 +427,7 @@ extension RecorderModel {
         micVolumeObserverRemover = AudioDevices.observeInputVolume(uid: uid) { [weak self] volume in
             Task { @MainActor [weak self] in
                 guard let self, self.observedVolumeMicID == uid else { return }
+                guard Date().timeIntervalSince(self.lastMicVolumeWriteAt) >= 0.2 else { return }
                 if abs(self.micInputVolume - volume) > 0.005 {
                     self.micInputVolume = volume
                 }

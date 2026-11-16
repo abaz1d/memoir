@@ -1,3 +1,4 @@
+import AudioToolbox
 import AVFoundation
 import CoreMedia
 import Foundation
@@ -128,14 +129,15 @@ final class CaptureAudioMeter {
         let nonInterleaved = asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
         // Lebar satu sample dalam byte (24-bit bisa 3 byte rapat atau 4 byte).
         let sampleBytes = asbd.mBytesPerFrame > 0 ? Int(asbd.mBytesPerFrame) / (nonInterleaved ? 1 : channels) : 0
+        if isFloat && asbd.mBitsPerChannel == 32 {
+            let count = length / 4
+            return pointer.withMemoryRebound(to: Float.self, capacity: count) { p in
+                level(ofFloats: p, count: count)
+            }
+        }
         var sum: Float = 0
         var count = 0
-        if isFloat && asbd.mBitsPerChannel == 32 {
-            count = length / 4
-            pointer.withMemoryRebound(to: Float.self, capacity: count) { p in
-                for i in 0..<count { sum += p[i] * p[i] }
-            }
-        } else if asbd.mBitsPerChannel == 16 {
+        if asbd.mBitsPerChannel == 16 {
             count = length / 2
             pointer.withMemoryRebound(to: Int16.self, capacity: count) { p in
                 for i in 0..<count { let v = Float(p[i]) / 32768; sum += v * v }
@@ -161,7 +163,20 @@ final class CaptureAudioMeter {
             }
         }
         guard count > 0 else { return 0 }
-        let rms = (sum / Float(count)).squareRoot()
+        return normalizedDB(rms: (sum / Float(count)).squareRoot())
+    }
+
+    static func level(ofFloats pointer: UnsafePointer<Float>, count: Int) -> Float {
+        guard count > 0 else { return 0 }
+        var sum: Float = 0
+        for i in 0..<count {
+            let v = pointer[i]
+            sum += v * v
+        }
+        return normalizedDB(rms: (sum / Float(count)).squareRoot())
+    }
+
+    static func normalizedDB(rms: Float) -> Float {
         guard rms > 0 else { return 0 }
         let db = 20 * log10(rms)
         return min(max((db + 50) / 50, 0), 1)
@@ -169,58 +184,24 @@ final class CaptureAudioMeter {
 }
 
 /// Memantau intensitas input mikrofon secara ringan (tanpa menulis ke disk) untuk pratinjau Offline.
+/// Memakai Core Audio `AudioQueue` agar tetap stabil di mic bawaan maupun headset Bluetooth,
+/// dengan cadangan `AVCaptureSession` bila driver menolak `AudioQueue`.
 final class MicInputMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     private let sessionQueue = DispatchQueue(label: "memoir.mic.preview.session")
     private let sampleQueue = DispatchQueue(label: "memoir.mic.preview.samples")
-    private let meter = CaptureAudioMeter()
+    private var audioQueue: AudioQueueRef?
     private var session: AVCaptureSession?
+    private var watchdog: DispatchSourceTimer?
     private var activeDeviceID: String?
     private var levelHandler: (@Sendable (Float) -> Void)?
+    private var pendingPeak: Float = 0
+    private var lastSentAt: CFAbsoluteTime = 0
+    private var lastCallbackAt: CFAbsoluteTime = 0
+    private var lastRestartAt: CFAbsoluteTime = 0
 
     func start(deviceID: String?, onLevel: @escaping @Sendable (Float) -> Void) {
         sessionQueue.async { [weak self] in
-            guard let self else { return }
-            self.levelHandler = onLevel
-            guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
-                self.tearDown()
-                return
-            }
-            let device = deviceID.flatMap { AVCaptureDevice(uniqueID: $0) }
-                ?? AVCaptureDevice.default(for: .audio)
-            guard let device else {
-                self.tearDown()
-                return
-            }
-            if self.activeDeviceID == device.uniqueID, self.session?.isRunning == true {
-                return
-            }
-            self.tearDown()
-            self.meter.reset()
-
-            let session = AVCaptureSession()
-            session.beginConfiguration()
-            do {
-                let input = try AVCaptureDeviceInput(device: device)
-                guard session.canAddInput(input) else {
-                    session.commitConfiguration()
-                    return
-                }
-                session.addInput(input)
-
-                let output = AVCaptureAudioDataOutput()
-                output.setSampleBufferDelegate(self, queue: self.sampleQueue)
-                guard session.canAddOutput(output) else {
-                    session.commitConfiguration()
-                    return
-                }
-                session.addOutput(output)
-                session.commitConfiguration()
-                session.startRunning()
-                self.session = session
-                self.activeDeviceID = device.uniqueID
-            } catch {
-                session.commitConfiguration()
-            }
+            self?.begin(deviceID: deviceID, onLevel: onLevel)
         }
     }
 
@@ -239,18 +220,191 @@ final class MicInputMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
         }
     }
 
+    private func begin(deviceID: String?, onLevel: @escaping @Sendable (Float) -> Void) {
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            tearDown()
+            return
+        }
+        let targetUID = deviceID
+            ?? AudioDevices.defaultInputUID()
+            ?? AVCaptureDevice.default(for: .audio)?.uniqueID
+        guard let targetUID else {
+            tearDown()
+            return
+        }
+        let now = CFAbsoluteTimeGetCurrent()
+        let stalled = sampleQueue.sync { now - lastCallbackAt > 1.5 }
+        let isRunning = (audioQueue != nil) || (session?.isRunning == true)
+        if activeDeviceID == targetUID, isRunning, !stalled {
+            sampleQueue.sync { self.levelHandler = onLevel }
+            return
+        }
+
+        tearDown()
+        sampleQueue.sync {
+            self.levelHandler = onLevel
+            self.pendingPeak = 0
+            self.lastSentAt = 0
+            self.lastCallbackAt = CFAbsoluteTimeGetCurrent()
+        }
+
+        if startAudioQueue(uid: targetUID) || startCaptureSession(uid: targetUID) {
+            activeDeviceID = targetUID
+            startWatchdog(for: targetUID)
+        } else {
+            tearDown()
+        }
+    }
+
+    private func startAudioQueue(uid: String) -> Bool {
+        let rate = AudioDevices.nominalSampleRate(uid: uid) ?? 48_000
+        var format = AudioStreamBasicDescription(
+            mSampleRate: rate,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 4,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 4,
+            mChannelsPerFrame: 1,
+            mBitsPerChannel: 32,
+            mReserved: 0
+        )
+        var queueRef: AudioQueueRef?
+        let createStatus = AudioQueueNewInputWithDispatchQueue(&queueRef, &format, 0, sampleQueue) { [weak self] queue, buffer, _, _, _ in
+            guard let self else { return }
+            let byteSize = Int(buffer.pointee.mAudioDataByteSize)
+            if byteSize >= 4 {
+                let count = byteSize / 4
+                let ptr = buffer.pointee.mAudioData.assumingMemoryBound(to: Float.self)
+                self.emitRawLevel(CaptureAudioMeter.level(ofFloats: ptr, count: count))
+            }
+            _ = AudioQueueEnqueueBuffer(queue, buffer, 0, nil)
+        }
+        guard createStatus == noErr, let aq = queueRef else { return false }
+
+        var cfUID: CFString = uid as CFString
+        let uidSize = UInt32(MemoryLayout<CFString>.size)
+        let deviceStatus = withUnsafePointer(to: &cfUID) { ptr in
+            AudioQueueSetProperty(aq, kAudioQueueProperty_CurrentDevice, ptr, uidSize)
+        }
+        guard deviceStatus == noErr else {
+            AudioQueueDispose(aq, true)
+            return false
+        }
+
+        let bufferBytes = UInt32(max(Int(rate * 0.03) * 4, 2048))
+        for _ in 0..<3 {
+            var buf: AudioQueueBufferRef?
+            guard AudioQueueAllocateBuffer(aq, bufferBytes, &buf) == noErr, let buf,
+                  AudioQueueEnqueueBuffer(aq, buf, 0, nil) == noErr else {
+                AudioQueueDispose(aq, true)
+                return false
+            }
+        }
+        guard AudioQueueStart(aq, nil) == noErr else {
+            AudioQueueDispose(aq, true)
+            return false
+        }
+        audioQueue = aq
+        return true
+    }
+
+    private func startCaptureSession(uid: String) -> Bool {
+        let device = AVCaptureDevice(uniqueID: uid) ?? AVCaptureDevice.default(for: .audio)
+        guard let device else { return false }
+        let session = AVCaptureSession()
+        session.beginConfiguration()
+        do {
+            let input = try AVCaptureDeviceInput(device: device)
+            guard session.canAddInput(input) else {
+                session.commitConfiguration()
+                return false
+            }
+            session.addInput(input)
+
+            let output = AVCaptureAudioDataOutput()
+            output.audioSettings = [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false,
+                AVNumberOfChannelsKey: 1,
+            ]
+            output.setSampleBufferDelegate(self, queue: sampleQueue)
+            guard session.canAddOutput(output) else {
+                session.commitConfiguration()
+                return false
+            }
+            session.addOutput(output)
+            session.commitConfiguration()
+            session.startRunning()
+            self.session = session
+            return session.isRunning
+        } catch {
+            session.commitConfiguration()
+            return false
+        }
+    }
+
+    private func startWatchdog(for uid: String) {
+        let timer = DispatchSource.makeTimerSource(queue: sampleQueue)
+        timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let now = CFAbsoluteTimeGetCurrent()
+            // Bila callback sempat terhenti (>150 ms), turunkan jarum meter agar tidak membeku di angka lama.
+            if now - self.lastCallbackAt > 0.15 {
+                self.levelHandler?(0)
+            }
+            // Bila stream benar-benar macet >2 detik (mis. transisi profil Bluetooth HFP), coba sambung ulang.
+            if now - self.lastCallbackAt > 2.0, now - self.lastRestartAt > 3.0 {
+                self.lastRestartAt = now
+                let handler = self.levelHandler
+                self.sessionQueue.async { [weak self] in
+                    guard let self, let handler, self.activeDeviceID == uid else { return }
+                    self.begin(deviceID: uid, onLevel: handler)
+                }
+            }
+        }
+        timer.resume()
+        watchdog = timer
+    }
+
+    private func emitRawLevel(_ raw: Float) {
+        let now = CFAbsoluteTimeGetCurrent()
+        lastCallbackAt = now
+        pendingPeak = max(pendingPeak, raw)
+        if now - lastSentAt >= 1.0 / 30 {
+            let value = pendingPeak
+            pendingPeak = 0
+            lastSentAt = now
+            levelHandler?(value)
+        }
+    }
+
     private func tearDown() {
+        watchdog?.cancel()
+        watchdog = nil
+        if let aq = audioQueue {
+            audioQueue = nil
+            AudioQueueStop(aq, true)
+            AudioQueueDispose(aq, true)
+        }
         if let session {
+            self.session = nil
             session.stopRunning()
         }
-        session = nil
         activeDeviceID = nil
-        levelHandler = nil
-        meter.reset()
+        sampleQueue.sync {
+            levelHandler = nil
+            pendingPeak = 0
+            lastSentAt = 0
+        }
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard let handler = levelHandler else { return }
-        meter.report(sampleBuffer, onLevel: handler)
+        let raw = CaptureAudioMeter.level(of: sampleBuffer)
+        emitRawLevel(raw)
     }
 }
