@@ -168,6 +168,7 @@ final class RecorderModel: ObservableObject {
     /// Gambar live dari yang sedang direkam (PiP).
     @Published var preview: NSImage?
     @Published var isMuted = false
+    @Published var isDiscarding = false
     @Published var elapsed: TimeInterval = 0
     @Published var message: String?
 
@@ -226,10 +227,14 @@ final class RecorderModel: ObservableObject {
     /// Apakah rekaman yang sedang berjalan cuma audio.
     var activeAudioOnly = false
     /// Apakah rekaman yang sedang berjalan memakai mic (untuk tombol mute).
-    var activeUsesMic = false
+    @Published var activeUsesMic = false
     var isStartingTabMic = false
+    private var lateMicEngine: CaptureEngine?
+    private var lateMicOffset: Double = 0
     let engine = CaptureEngine()
     var timer: Timer?
+    /// Mode aplikasi: mengikuti jendela depan aplikasi selama merekam.
+    var windowFollower: Task<Void, Never>?
     private var startDate = Date()
     private var finalURL: URL?
     private var stopCompletions: [() -> Void] = []
@@ -279,10 +284,7 @@ final class RecorderModel: ObservableObject {
         }
         bridge.start()
         engine.onMutedSpeech = { [weak self] on in
-            Task { @MainActor in
-                guard let self else { return }
-                self.mutedSpeech = on && self.mutedAlert && self.phase == .recording
-            }
+            Task { @MainActor in self?.handleMutedSpeech(on) }
         }
         hotKeys.onAction = { [weak self] action in
             Task { @MainActor in self?.handleHotKey(action) }
@@ -446,6 +448,7 @@ final class RecorderModel: ObservableObject {
         guard phase == .recording else { return }
         isPaused.toggle()
         engine.setPaused(isPaused)
+        lateMicEngine?.setPaused(isPaused)
         // Tab browser: rekamannya ada di ekstensi, jeda juga di sana.
         if let session = tabSession { bridge.setPaused(isPaused, requestID: session.requestID) }
         if isPaused {
@@ -498,45 +501,90 @@ final class RecorderModel: ObservableObject {
         case .togglePause:
             if phase == .recording { togglePause() }
         case .toggleMute:
-            if phase == .recording, canToggleMicDuringRecording { toggleMute() }
+            if phase == .recording { toggleMute() }
         case .mark:
             addMarker()
         }
     }
 
-    var canToggleMicDuringRecording: Bool {
-        activeUsesMic || tabSession != nil
-    }
-
     // MARK: - Rekam
 
+    private func handleMutedSpeech(_ on: Bool) {
+        mutedSpeech = on && mutedAlert && phase == .recording
+    }
+
     func toggleMute() {
-        guard phase == .recording else { return }
+        guard phase == .recording, !isDiscarding else { return }
         if !activeUsesMic {
-            guard let session = tabSession, !isStartingTabMic else { return }
+            guard !isStartingTabMic else { return }
             isStartingTabMic = true
+            let session = tabSession
             Task {
                 defer { isStartingTabMic = false }
                 let granted = await AVCaptureDevice.requestAccess(for: .audio)
                 micPermission = AVCaptureDevice.authorizationStatus(for: .audio)
-                guard granted, self.tabSession?.requestID == session.requestID, self.phase == .recording else {
-                    if !granted {
-                        self.message = L10n.micPermissionSettingsMessage
-                    }
+                guard self.phase == .recording, !self.isDiscarding else { return }
+                guard granted else {
+                    self.message = L10n.micPermissionSettingsMessage
                     return
                 }
-                self.isMuted = false
-                self.mutedSpeech = false
-                self.activeUsesMic = true
-                MuteSound.play(muted: false)
-                await startTabMic(requestID: session.requestID)
+                if let session {
+                    guard self.tabSession?.requestID == session.requestID else { return }
+                    self.isMuted = false
+                    self.mutedSpeech = false
+                    self.activeUsesMic = true
+                    MuteSound.play(muted: false)
+                    await startTabMic(requestID: session.requestID)
+                } else {
+                    await startLateMic()
+                }
             }
             return
         }
         isMuted.toggle()
         engine.setMuted(isMuted)
+        lateMicEngine?.setMuted(isMuted)
         MuteSound.play(muted: isMuted)
         if !isMuted { mutedSpeech = false }
+    }
+
+    /// Menyalakan mic di tengah rekaman layar/jendela/app yang awalnya dimulai tanpa mic.
+    private func startLateMic() async {
+        guard let mic = AVCaptureDevice.default(for: .audio) else {
+            activeUsesMic = false
+            message = L10n.tabMicMissingMessage
+            return
+        }
+        let micEngine = CaptureEngine()
+        micEngine.onLevel = { [weak self] raw in
+            Task { @MainActor in self?.applyLevel(raw, from: "lateMic") }
+        }
+        micEngine.onMutedSpeech = { [weak self] on in
+            Task { @MainActor in self?.handleMutedSpeech(on) }
+        }
+        micEngine.setMuted(false)
+        micEngine.setPaused(isPaused)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("memoir-latemic-\(UUID().uuidString).mov")
+        lateMicOffset = recordingTime
+        do {
+            try await micEngine.start(source: .microphones([mic.uniqueID]), outputURL: url)
+        } catch {
+            activeUsesMic = false
+            message = L10n.tabMicFailedMessage
+            return
+        }
+        guard phase == .recording, !isDiscarding else {
+            if let unused = await micEngine.stop() {
+                try? FileManager.default.removeItem(at: unused)
+            }
+            return
+        }
+        lateMicEngine = micEngine
+        isMuted = false
+        mutedSpeech = false
+        activeUsesMic = true
+        MuteSound.play(muted: false)
     }
 
     func start() {
@@ -554,6 +602,8 @@ final class RecorderModel: ObservableObject {
         let base = "Memoir \(stamp.string(from: Date()))" + titleSuffix
         let dir = Self.recordingsDir
 
+        lateMicEngine = nil
+        lateMicOffset = 0
         Task {
             defer {
                 isStarting = false
@@ -570,6 +620,7 @@ final class RecorderModel: ObservableObject {
                 activeUsesMic = micGranted
 
                 let source: CaptureSource
+                var follow: (pid: pid_t, windowID: CGWindowID)?
                 let output = FileManager.default.temporaryDirectory
                     .appendingPathComponent("memoir-\(UUID().uuidString).mov")
                 switch mode {
@@ -584,13 +635,15 @@ final class RecorderModel: ObservableObject {
                                    micEnabled: micGranted, audioOnly: onlyAudio)
                         return
                     }
-                    guard let capture = captureFilter(for: selected) else {
+                    guard let capture = await liveCaptureTarget(for: selected, video: !onlyAudio) else {
                         message = L10n.sourceNotFoundMessage
                         return
                     }
+                    follow = capture.followed
                     source = onlyAudio
-                        ? .audio(capture.0, includeMic: micGranted)
-                        : .video(capture.0, pointSize: capture.1, scale: capture.2, includeMic: micGranted)
+                        ? .audio(capture.filter, includeMic: micGranted)
+                        : .video(capture.filter, pointSize: capture.pointSize, scale: capture.scale,
+                                 includeMic: micGranted)
                     finalURL = dir.appendingPathComponent(base + (onlyAudio ? " (audio).m4a" : ".mp4"))
                     activeAudioOnly = onlyAudio
                     if wantsMic && !micGranted { message = L10n.onlineMicDeniedMessage }
@@ -619,6 +672,7 @@ final class RecorderModel: ObservableObject {
 
                 activeMode = mode
                 beginRecordingClock()
+                if let follow { startWindowFollower(pid: follow.pid, windowID: follow.windowID) }
             } catch {
                 phase = .idle
                 message = L10n.startRecordingFailed(error.localizedDescription, isVoiceMemo: mode == .voiceMemo)
@@ -654,7 +708,7 @@ final class RecorderModel: ObservableObject {
             endTabSession(message: L10n.tabCancelledMessage)
             return
         }
-        guard phase == .recording else {
+        guard phase == .recording, !isDiscarding else {
             if phase == .idle { flushStopCompletions() }
             return
         }
@@ -686,23 +740,70 @@ final class RecorderModel: ObservableObject {
 
         Task {
             let raw = await engine.stop()
+            let lateMic = await lateMicEngine?.stop()
+            lateMicEngine = nil
             var files: [URL] = []
             if let raw {
                 switch mode {
                 case .tab:
                     if let finalURL, activeAudioOnly {
-                        files = [await PostProcessor.finalizeAudio(raw: raw, final: finalURL)]
+                        files = [await PostProcessor.finalizeAudio(raw: raw, final: finalURL,
+                                                                   extraAudio: lateMic, extraOffset: lateMicOffset)]
                     } else if let finalURL {
-                        files = [await PostProcessor.finalize(raw: raw, final: finalURL)]
-                    } else { files = [raw] }
+                        files = [await PostProcessor.finalize(raw: raw, final: finalURL,
+                                                              extraAudio: lateMic, extraOffset: lateMicOffset)]
+                    } else {
+                        if let lateMic { try? FileManager.default.removeItem(at: lateMic) }
+                        files = [raw]
+                    }
                 case .voiceMemo:
+                    if let lateMic { try? FileManager.default.removeItem(at: lateMic) }
                     if let memoBase {
                         files = await PostProcessor.finalizeMemo(raw: raw, base: memoBase,
                                                                  names: memoNames, output: activeMemoOutput)
                     } else { files = [raw] }
                 }
+            } else if let lateMic {
+                try? FileManager.default.removeItem(at: lateMic)
             }
             report(files)
+            finishToIdle()
+        }
+    }
+
+    /// Hentikan rekaman tanpa menyimpan hasil (dibuang). Berlaku untuk mode Online maupun Offline.
+    func discard() {
+        if phase == .waiting {
+            stop()
+            return
+        }
+        guard phase == .recording, !isDiscarding else { return }
+
+        isDiscarding = true
+        invalidateTimers()
+        isPaused = false
+        pauseBegan = nil
+        meter.value = 0
+
+        let session = tabSession
+        tabSession = nil
+        finalURL = nil
+        memoBase = nil
+        memoNames = []
+
+        if let session {
+            bridge.cancel(requestID: session.requestID)
+        }
+
+        Task {
+            if let raw = await engine.stop() {
+                try? FileManager.default.removeItem(at: raw)
+            }
+            if let lateMic = await lateMicEngine?.stop() {
+                try? FileManager.default.removeItem(at: lateMic)
+            }
+            lateMicEngine = nil
+            message = L10n.recordingDiscardedMessage
             finishToIdle()
         }
     }
@@ -712,6 +813,8 @@ final class RecorderModel: ObservableObject {
         tabTimeout = nil
         timer?.invalidate()
         timer = nil
+        windowFollower?.cancel()
+        windowFollower = nil
     }
 
     func report(_ files: [URL], note: String? = nil) {
@@ -737,6 +840,7 @@ final class RecorderModel: ObservableObject {
             mutedSpeech = false
             isPaused = false
             isMuted = false
+            isDiscarding = false
             activeUsesMic = false
             isStartingTabMic = false
             selectedSource = nil

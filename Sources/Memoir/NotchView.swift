@@ -16,6 +16,7 @@ struct NotchView: View {
     @ObservedObject var model: RecorderModel
     /// File yang sedang dikonfirmasi untuk dihapus dari daftar rekaman.
     @State var confirmDelete: URL?
+    @State private var confirmDiscard = false
     @State private var pageHeights: [RecordingMode: CGFloat] = [:]
 
     private var size: CGSize { model.expanded ? model.expandedSize : model.collapsedSize }
@@ -80,6 +81,9 @@ struct NotchView: View {
         .animation(Motion.spring, value: model.pickerTab)
         .animation(Motion.spring, value: model.openedApp)
         .animation(Motion.spring, value: model.showsPreview)
+        .onChange(of: model.phase) {
+            if model.phase != .recording { confirmDiscard = false }
+        }
     }
 
     private var idleNonNotchCue: some View {
@@ -144,8 +148,12 @@ struct NotchView: View {
     private var collapsedStatusLabel: some View {
         Group {
             if let mark = model.markFlash {
-                Label(mark.timeText, systemImage: "mappin")
-                    .foregroundColor(.white)
+                Label {
+                    Text(mark.timeText)
+                } icon: {
+                    FlagMarkerIcon(size: 12)
+                }
+                .foregroundColor(.white)
             } else if model.mutedSpeech {
                 Text(L10n.mutedSpeechCollapsed)
                     .foregroundColor(.white)
@@ -432,23 +440,67 @@ struct NotchView: View {
                     .foregroundColor(.white.opacity(0.6))
                     .fixedSize()
             }
-            // Kontrol: tiga ikon netral (jeda, mic, tandai) + satu tombol utama.
-            HStack(spacing: 8) {
-                pauseButton
-                micButton(compact: true)
-                pinMarkerButton
-                Spacer(minLength: 8)
-                NotchActionButton(fill: .red, compact: true) {
-                    model.stop()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "stop.fill")
-                        Text(L10n.stopAndSave).font(.system(size: 13, weight: .semibold))
-                    }
-                    .padding(.horizontal, 6)
+            // Kontrol: tiga ikon netral (buang, mic, tandai) + tombol gabung jeda & selesai.
+            Group {
+                if confirmDiscard {
+                    discardConfirmRow
+                } else {
+                    recordingControlsRow
                 }
             }
+            .animation(.easeOut(duration: 0.16), value: confirmDiscard)
         }
+    }
+
+    private var recordingControlsRow: some View {
+        HStack(spacing: 8) {
+            trashButton
+            micButton(compact: true)
+            flagMarkerButton
+            Spacer(minLength: 8)
+            splitPauseFinishButton
+        }
+        .disabled(model.isDiscarding)
+    }
+
+    private var discardConfirmRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "trash")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.red.opacity(0.95))
+            Text(L10n.discardRecordingPrompt)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.white.opacity(0.92))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button { confirmDiscard = false } label: {
+                Text(L10n.cancel)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.14)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button {
+                confirmDiscard = false
+                model.discard()
+            } label: {
+                Text(L10n.discardAction)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.red))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.14)))
+        .transition(.opacity)
     }
 
     private var previewHeight: CGFloat {
@@ -460,9 +512,11 @@ struct NotchView: View {
         return min(max(scaled.rounded(), 200), 340)
     }
 
-    private var pinMarkerButton: some View {
-        controlIcon("mappin.and.ellipse", on: model.markFlash != nil) {
+    private var flagMarkerButton: some View {
+        controlCircleButton(on: model.markFlash != nil) {
             model.addMarker()
+        } icon: {
+            FlagMarkerIcon(size: 16)
         }
         .accessibilityLabel(L10n.markMomentA11y)
         .help(L10n.markMomentHelp)
@@ -476,19 +530,62 @@ struct NotchView: View {
         .padding(.top, 8)
     }
 
-    private var pauseButton: some View {
-        controlIcon(model.isPaused ? "play.fill" : "pause.fill", on: model.isPaused) {
-            model.togglePause()
+    private var trashButton: some View {
+        controlIcon("trash") {
+            confirmDiscard = true
         }
-        .accessibilityLabel(model.isPaused ? L10n.resume : L10n.pause)
-        .help(model.isPaused ? L10n.resume : L10n.pause)
+        .accessibilityLabel(L10n.discardRecordingA11y)
+        .help(L10n.discardRecordingHelp)
+    }
+
+    private var splitPauseFinishButton: some View {
+        HStack(spacing: 0) {
+            Button { model.togglePause() } label: {
+                Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(model.isPaused ? .black : .white)
+                    .frame(width: 42, height: 36)
+                    .background(model.isPaused ? Color.white.opacity(0.92) : Color.white.opacity(0.18))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(model.isPaused ? L10n.resume : L10n.pause)
+            .help(model.isPaused ? L10n.resume : L10n.pause)
+
+            Button { model.stop() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "stop.fill").font(.system(size: 11))
+                    Text(L10n.stopAndSave).font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .background(Color.red)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.stopAndSave)
+            .help(L10n.stopAndSave)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .animation(.easeOut(duration: 0.15), value: model.isPaused)
     }
 
     /// Tombol ikon bulat netral. Saat aktif (jeda, mute, mic ikut) terisi putih.
     private func controlIcon(_ systemName: String, on: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        controlCircleButton(on: on, action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 13, weight: .semibold))
+        }
+    }
+
+    private func controlCircleButton<Icon: View>(
+        on: Bool = false,
+        action: @escaping () -> Void,
+        @ViewBuilder icon: () -> Icon
+    ) -> some View {
+        Button(action: action) {
+            icon()
                 .foregroundColor(on ? .black : .white)
                 .frame(width: 36, height: 36)
                 .background(Circle().fill(on ? Color.white.opacity(0.9) : Color.white.opacity(0.14)))
@@ -503,12 +600,8 @@ struct NotchView: View {
         return controlIcon(muted ? "mic.slash.fill" : "mic.fill", on: muted) {
             model.toggleMute()
         }
-        .disabled(!model.canToggleMicDuringRecording)
-        .opacity(model.canToggleMicDuringRecording ? 1 : 0.45)
         .accessibilityLabel(muted ? L10n.unmuteMicA11y : L10n.muteMicA11y)
-        .help(!model.canToggleMicDuringRecording
-              ? L10n.micRequiresPreEnableHelp
-              : (muted ? L10n.micMutedHelp : L10n.micLiveHelp))
+        .help(muted ? L10n.micMutedHelp : L10n.micLiveHelp)
     }
 
     private var footer: some View {

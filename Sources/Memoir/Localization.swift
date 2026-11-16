@@ -175,6 +175,19 @@ enum L10n {
     static var resume: String { tr(id: "Lanjut", en: "Resume") }
     static var cancel: String { tr(id: "Batal", en: "Cancel") }
     static var delete: String { tr(id: "Hapus", en: "Delete") }
+    static var discardRecordingA11y: String { tr(id: "Buang rekaman", en: "Discard recording") }
+    static var discardRecordingHelp: String {
+        tr(id: "Hentikan & buang rekaman tanpa menyimpan",
+           en: "Stop & discard recording without saving")
+    }
+    static var discardRecordingPrompt: String {
+        tr(id: "Buang rekaman ini?", en: "Discard this recording?")
+    }
+    static var discardAction: String { tr(id: "Buang", en: "Discard") }
+    static var recordingDiscardedMessage: String {
+        tr(id: "Rekaman dihentikan dan tidak disimpan.",
+           en: "Recording stopped and discarded.")
+    }
 
     static var onlineAudioLabel: String { tr(id: "Online · audio", en: "Online · audio") }
     static var savingShort: String { tr(id: "Menyimpan", en: "Saving") }
@@ -200,10 +213,6 @@ enum L10n {
     static var unmute: String { "Unmute" }
     static var muteMicA11y: String { tr(id: "Mute mikrofon", en: "Mute microphone") }
     static var unmuteMicA11y: String { tr(id: "Unmute mikrofon", en: "Unmute microphone") }
-    static var micRequiresPreEnableHelp: String {
-        tr(id: "Aktifkan \"Mic ikut\" sebelum mulai rekam layar atau jendela",
-           en: "Enable \"Mic on\" before recording a screen or window")
-    }
     static var micMutedHelp: String {
         tr(id: "Mic mati — klik untuk menyalakan", en: "Mic muted — click to unmute")
     }
@@ -449,8 +458,8 @@ enum L10n {
         tr(id: "PENANDA · \(count)", en: "MARKERS · \(count)")
     }
     static var noMarkersHint: String {
-        tr(id: "Belum ada penanda. Saat merekam: klik dua kali baris atas notch, tombol pin, atau ⌘⇧M.",
-           en: "No markers yet. While recording: double-click the top bar, click pin, or press ⌘⇧M.")
+        tr(id: "Belum ada penanda. Saat merekam: klik dua kali baris atas notch, tombol bendera, atau ⌘⇧M.",
+           en: "No markers yet. While recording: double-click the top bar, click the flag button, or press ⌘⇧M.")
     }
     static var trimHeader: String { tr(id: "POTONG", en: "TRIM") }
     static var trimStartLabel: String { tr(id: "Awal", en: "Start") }
@@ -504,8 +513,8 @@ enum L10n {
            en: "Flash the notch if you speak for over 1 second while muted.")
     }
     static var settingsMarkHint: String {
-        tr(id: "Tandai momen penting: klik dua kali baris atas notch, tombol pin, atau ⌘⇧M.",
-           en: "Mark key moments: double-click the top bar of the notch, click pin, or press ⌘⇧M.")
+        tr(id: "Tandai momen penting: klik dua kali baris atas notch, tombol bendera, atau ⌘⇧M.",
+           en: "Mark key moments: double-click the top bar of the notch, click the flag button, or press ⌘⇧M.")
     }
     static var settingsShortcutsSection: String {
         tr(id: "Shortcut global", en: "Global Shortcuts")

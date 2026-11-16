@@ -222,3 +222,34 @@ struct TranscriptBadge: View {
         .frame(width: 12, height: 12)
     }
 }
+
+/// Ikon bendera penanda momen bergaya Material Symbols (`flag-2`, viewBox 24×24).
+struct FlagMarkerIcon: View {
+    var size: CGFloat = 14
+
+    var body: some View {
+        FlagMarkerShape()
+            .frame(width: size, height: size)
+    }
+}
+
+private struct FlagMarkerShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 24
+        let sy = rect.height / 24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+        var path = Path()
+        // SVG path material-symbols:flag-2: M5 22V3h16l-2 5l2 5H7v9z
+        path.move(to: p(5, 22))
+        path.addLine(to: p(5, 3))
+        path.addLine(to: p(21, 3))
+        path.addLine(to: p(19, 8))
+        path.addLine(to: p(21, 13))
+        path.addLine(to: p(7, 13))
+        path.addLine(to: p(7, 22))
+        path.closeSubpath()
+        return path
+    }
+}

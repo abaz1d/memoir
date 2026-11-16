@@ -576,7 +576,7 @@ struct RecordingDetailView: View {
                         ForEach(model.detailMarkers) { marker in
                             Button { model.jump(to: marker) } label: {
                                 HStack(spacing: 4) {
-                                    Image(systemName: "mappin").font(.system(size: 9))
+                                    FlagMarkerIcon(size: 10)
                                     Text(marker.timeText).font(.system(size: 10, weight: .semibold).monospacedDigit())
                                     if let label = marker.label {
                                         Text(label).font(.system(size: 10))

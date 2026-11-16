@@ -299,9 +299,13 @@ extension NotchView {
                         Image(systemName: file.isAudio ? "waveform" : "film").font(.system(size: 9))
                         Text(Self.libraryMeta(file)).font(.system(size: 10))
                         if file.markerCount > 0 {
-                            Label("\(file.markerCount)", systemImage: "mappin")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundColor(.green)
+                            Label {
+                                Text("\(file.markerCount)")
+                            } icon: {
+                                FlagMarkerIcon(size: 10)
+                            }
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(.green)
                         }
                     }
                     .foregroundColor(.white.opacity(0.55))

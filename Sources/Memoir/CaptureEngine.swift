@@ -179,6 +179,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         sessions.forEach { $0.startRunning() }
     }
 
+    /// Mengganti isi yang direkam tanpa memutus file (mis. pindah ke jendela lain milik aplikasi yang sama).
+    func updateFilter(_ filter: SCContentFilter) async {
+        guard let stream = scStream, !stopping else { return }
+        try? await stream.updateContentFilter(filter)
+    }
+
     // MARK: - Stop
 
     /// Menghentikan rekaman. Mengembalikan URL file bila berhasil ditulis.

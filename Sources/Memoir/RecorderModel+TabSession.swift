@@ -49,10 +49,13 @@ extension RecorderModel {
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("memoir-mic-\(UUID().uuidString).mov")
         engine.setMuted(isMuted)
+        engine.setPaused(isPaused)
+        let offset = recordingTime
         do {
             try await engine.start(source: .microphones([mic.uniqueID]), outputURL: url)
             engine.setMuted(isMuted)
-            micOffset = Date().timeIntervalSince(tabStartedAt)
+            engine.setPaused(isPaused)
+            micOffset = offset
         } catch {
             activeUsesMic = false
             message = L10n.tabMicFailedMessage

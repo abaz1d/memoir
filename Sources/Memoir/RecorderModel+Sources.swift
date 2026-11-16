@@ -254,12 +254,117 @@ extension RecorderModel {
         return displays.first?.display
     }
 
-    /// Filter + ukuran (point) + skala, dengan skala diturunkan sesuai pilihan resolusi.
-    func captureFilter(for source: SourceID) -> (SCContentFilter, CGSize, CGFloat)? {
-        guard let native = nativeCaptureFilter(for: source) else { return nil }
-        let (filter, size, scale) = native
-        guard let maxHeight = resolution.maxHeight, size.height * scale > maxHeight else { return native }
-        return (filter, size, maxHeight / max(size.height, 1))
+    struct CaptureTarget {
+        let filter: SCContentFilter
+        let pointSize: CGSize
+        var scale: CGFloat
+        /// Mode aplikasi (video): jendela yang direkam, supaya bisa diikuti bila pindah jendela.
+        var followed: (pid: pid_t, windowID: CGWindowID)?
+    }
+
+    /// Filter + ukuran (point) + skala dari daftar jendela terbaru, skala diturunkan sesuai pilihan resolusi.
+    ///
+    /// Aplikasi & jendela direkam per jendela (`desktopIndependentWindow`), bukan per layar: isinya tetap
+    /// terekam walau jendela tertutup jendela lain, aplikasinya tidak fokus, atau dipindah ke monitor lain.
+    /// Filter per layar hanya melihat apa yang tampil di layar itu, jadi hasilnya hitam begitu jendela
+    /// pindah ke Space/desktop lain, layar penuh, atau monitor lain.
+    func liveCaptureTarget(for source: SourceID, video: Bool) async -> CaptureTarget? {
+        // Posisi, Space, dan layar jendela bisa sudah berubah sejak pemilih sumber dibuka.
+        if let fresh = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) {
+            shareable = fresh
+        }
+        let windows = shareable?.windows ?? []
+        var target: CaptureTarget?
+        switch source {
+        case .app(let pid) where video:
+            if let window = Self.primaryWindow(of: pid, in: windows) {
+                target = CaptureTarget(filter: SCContentFilter(desktopIndependentWindow: window),
+                                       pointSize: window.frame.size, scale: scale(for: window.frame),
+                                       followed: (pid, window.windowID))
+            }
+        case .window(let wid):
+            guard let window = windows.first(where: { $0.windowID == wid })
+                    ?? apps.flatMap(\.windows).first(where: { $0.id == wid })?.window else { return nil }
+            target = CaptureTarget(filter: SCContentFilter(desktopIndependentWindow: window),
+                                   pointSize: window.frame.size, scale: scale(for: window.frame))
+        default:
+            break
+        }
+        // Layar penuh, mode audio saja (suara selalu per aplikasi), atau aplikasi tanpa jendela yang bisa dipakai.
+        if target == nil, let native = nativeCaptureFilter(for: source) {
+            target = CaptureTarget(filter: native.0, pointSize: native.1, scale: native.2)
+        }
+        guard var result = target else { return nil }
+        if let maxHeight = resolution.maxHeight, result.pointSize.height * result.scale > maxHeight {
+            result.scale = maxHeight / max(result.pointSize.height, 1)
+        }
+        return result
+    }
+
+    /// Skala retina layar tempat bingkai (koordinat global, kiri-atas) berada.
+    private func scale(for frame: CGRect) -> CGFloat {
+        let maxScale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        let mid = CGPoint(x: frame.midX, y: frame.midY)
+        guard let display = shareable?.displays.first(where: { $0.frame.contains(mid) }) else { return maxScale }
+        return Self.screen(for: display.displayID)?.backingScaleFactor ?? maxScale
+    }
+
+    /// Jendela utama aplikasi: jendela terdepannya bila sedang tampil, selain itu yang tampil & terbesar.
+    private static func primaryWindow(of pid: pid_t, in windows: [SCWindow]) -> SCWindow? {
+        let candidates = windows.filter { w in
+            w.owningApplication?.processID == pid && w.windowLayer == 0
+                && w.frame.width >= 160 && w.frame.height >= 120
+                && (w.isOnScreen || !(w.title ?? "").isEmpty)
+        }
+        if let front = frontWindow(of: pid), let hit = candidates.first(where: { $0.windowID == front.id }) {
+            return hit
+        }
+        return candidates.max { a, b in
+            (a.isOnScreen ? 1 : 0, a.frame.width * a.frame.height) < (b.isOnScreen ? 1 : 0, b.frame.width * b.frame.height)
+        }
+    }
+
+    /// Jendela normal terdepan milik aplikasi di Space yang sedang tampil (urutan depan-ke-belakang).
+    private static func frontWindow(of pid: pid_t) -> (id: CGWindowID, frame: CGRect)? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                    kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for info in list {
+            guard (info[kCGWindowOwnerPID as String] as? Int) == Int(pid),
+                  (info[kCGWindowLayer as String] as? Int) == 0,
+                  ((info[kCGWindowAlpha as String] as? Double) ?? 1) > 0,
+                  let number = info[kCGWindowNumber as String] as? Int,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  frame.width >= 160, frame.height >= 120 else { continue }
+            return (CGWindowID(number), frame)
+        }
+        return nil
+    }
+
+    /// Mode aplikasi: bila Anda pindah ke jendela lain milik aplikasi yang sama (mis. jendela Chrome kedua),
+    /// rekaman ikut pindah. Dialog kecil (kurang dari setengah luas jendela sekarang) diabaikan.
+    /// Saat aplikasinya ada di Space/monitor lain, tidak ada jendela terdepan, jadi jendela lama tetap direkam.
+    func startWindowFollower(pid: pid_t, windowID: CGWindowID) {
+        windowFollower?.cancel()
+        let startArea = shareable?.windows.first { $0.windowID == windowID }
+            .map { $0.frame.width * $0.frame.height } ?? 0
+        windowFollower = Task { [weak self] in
+            var current = windowID
+            var currentArea = startArea
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { return }
+                guard let front = Self.frontWindow(of: pid), front.id != current else { continue }
+                let area = front.frame.width * front.frame.height
+                guard area >= currentArea * 0.5 else { continue }
+                guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false),
+                      let window = content.windows.first(where: { $0.windowID == front.id }) else { continue }
+                guard let self, self.phase == .recording, !Task.isCancelled else { return }
+                await self.engine.updateFilter(SCContentFilter(desktopIndependentWindow: window))
+                current = front.id
+                currentArea = area
+            }
+        }
     }
 
     /// Filter ScreenCaptureKit + ukuran (point) + skala asli untuk sumber video.

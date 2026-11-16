@@ -6,27 +6,38 @@ enum PostProcessor {
     struct Failure: Error {}
 
     /// Selalu mengembalikan file yang bisa dipakai: .mp4 hasil akhir, atau .mov mentah bila proses gagal.
-    static func finalize(raw: URL, final: URL) async -> URL {
+    static func finalize(raw: URL, final: URL, extraAudio: URL? = nil, extraOffset: Double = 0) async -> URL {
         let fm = FileManager.default
         let mixURL = raw.deletingPathExtension().appendingPathExtension("mix.m4a")
         defer { try? fm.removeItem(at: mixURL) }
         do {
             try? fm.removeItem(at: final)
-            try await process(raw: raw, mixURL: mixURL, final: final)
+            try await process(raw: raw, mixURL: mixURL, final: final, extraAudio: extraAudio, extraOffset: extraOffset)
             try? fm.removeItem(at: raw)
+            if let extraAudio { try? fm.removeItem(at: extraAudio) }
             return final
         } catch {
             try? fm.removeItem(at: final)
+            if let extraAudio { try? fm.removeItem(at: extraAudio) }
             return moveFallback(raw, to: final.deletingPathExtension().appendingPathExtension("mov"))
         }
     }
 
-    private static func process(raw: URL, mixURL: URL, final: URL) async throws {
+    private static func process(raw: URL, mixURL: URL, final: URL, extraAudio: URL?, extraOffset: Double) async throws {
         let asset = AVURLAsset(url: raw)
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
-        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        let rawAudio = try await asset.loadTracks(withMediaType: .audio)
+        let lateAudio: [AVAssetTrack]
+        if let extraAudio {
+            lateAudio = (try? await AVURLAsset(url: extraAudio).loadTracks(withMediaType: .audio)) ?? []
+        } else {
+            lateAudio = []
+        }
 
-        guard audioTracks.count >= 2, let video = videoTracks.first else {
+        let offset = CMTime(seconds: max(extraOffset, 0), preferredTimescale: 48_000)
+        let items = rawAudio.map { ($0, CMTime.zero) } + lateAudio.map { ($0, offset) }
+
+        guard (items.count >= 2 || !lateAudio.isEmpty), let video = videoTracks.first else {
             guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
                 throw Failure()
             }
@@ -36,7 +47,7 @@ enum PostProcessor {
 
         // 1) Mix semua track audio jadi satu file AAC.
         let audioOnly = AVMutableComposition()
-        try await insertAudioTracks(audioTracks.map { ($0, CMTime.zero) }, into: audioOnly)
+        try await insertAudioTracks(items, into: audioOnly)
         try await exportM4A(audioOnly, to: mixURL)
 
         // 2) Video asli (tanpa re-encode) + audio hasil mix -> .mp4
@@ -47,14 +58,31 @@ enum PostProcessor {
     // MARK: - Online, cuma audio
 
     /// .mov sementara (suara sumber + mic) -> satu .m4a. Gagal -> .mov mentah dipindah ke samping `final`.
-    static func finalizeAudio(raw: URL, final: URL) async -> URL {
+    static func finalizeAudio(raw: URL, final: URL, extraAudio: URL? = nil, extraOffset: Double = 0) async -> URL {
         let fm = FileManager.default
-        let tracks = (try? await AVURLAsset(url: raw).loadTracks(withMediaType: .audio)) ?? []
+        let rawTracks = (try? await AVURLAsset(url: raw).loadTracks(withMediaType: .audio)) ?? []
+        let lateTracks: [AVAssetTrack]
+        if let extraAudio {
+            lateTracks = (try? await AVURLAsset(url: extraAudio).loadTracks(withMediaType: .audio)) ?? []
+        } else {
+            lateTracks = []
+        }
         try? fm.removeItem(at: final)
-        if !tracks.isEmpty, (try? await exportAudio(tracks, to: final, mix: tracks.count > 1)) != nil {
+        if !lateTracks.isEmpty {
+            let composition = AVMutableComposition()
+            let offset = CMTime(seconds: max(extraOffset, 0), preferredTimescale: 48_000)
+            let items = rawTracks.map { ($0, CMTime.zero) } + lateTracks.map { ($0, offset) }
+            if (try? await insertAudioTracks(items, into: composition)) != nil,
+               (try? await exportM4A(composition, to: final)) != nil {
+                try? fm.removeItem(at: raw)
+                if let extraAudio { try? fm.removeItem(at: extraAudio) }
+                return final
+            }
+        } else if !rawTracks.isEmpty, (try? await exportAudio(rawTracks, to: final, mix: rawTracks.count > 1)) != nil {
             try? fm.removeItem(at: raw)
             return final
         }
+        if let extraAudio { try? fm.removeItem(at: extraAudio) }
         return moveFallback(raw, to: final.deletingPathExtension().appendingPathExtension("mov"))
     }
 
