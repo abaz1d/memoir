@@ -234,6 +234,10 @@ enum L10n {
     static var topBarDoubleClickHelp: String {
         tr(id: "Klik dua kali di sini: tandai momen", en: "Double-click here to mark a moment")
     }
+    static var focusSourceHelp: String {
+        tr(id: "Klik untuk membuka sumber yang sedang direkam",
+           en: "Click to switch to the recording source")
+    }
 
     // MARK: - Footer & Ping
 

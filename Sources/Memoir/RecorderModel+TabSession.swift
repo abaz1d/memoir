@@ -14,7 +14,8 @@ extension RecorderModel {
             message = L10n.browserNotConnectedMessage
             return
         }
-        tabSession = TabSession(requestID: requestID, bundleID: bundleID, base: base, micEnabled: micEnabled)
+        tabSession = TabSession(requestID: requestID, bundleID: bundleID, tabID: tabID, base: base, micEnabled: micEnabled)
+        activeSource = .tab(bundleID: bundleID, tabID: tabID)
         activeMode = .tab
         activeAudioOnly = audioOnly
         preview = nil
@@ -105,6 +106,7 @@ extension RecorderModel {
     func endTabSession(message text: String) {
         invalidateTimers()
         tabSession = nil
+        activeSource = nil
         message = text
         finishToIdle()
     }

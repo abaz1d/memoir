@@ -363,6 +363,14 @@ final class Bridge: @unchecked Sendable {
         command(paused ? "pause" : "resume", requestID: requestID)
     }
 
+    func focusTab(tabID: Int, requestID: String) {
+        let conn: Connection? = locked {
+            guard let c = capture, c.requestID == requestID else { return nil }
+            return connections[c.fd]
+        }
+        if let conn { send(conn, ["type": "focusTab", "tabId": tabID, "requestId": requestID]) }
+    }
+
     func sendAnnotation(_ fields: [String: Any], requestID: String) {
         let conn: Connection? = locked {
             guard let c = capture, c.requestID == requestID else { return nil }

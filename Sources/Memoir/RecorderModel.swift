@@ -68,30 +68,34 @@ final class RecorderModel: ObservableObject {
     @Published var showingSettings = false {
         didSet {
             if showingSettings { showingLibrary = false; showingMirror = false }
+            updateAutoPin(active: showingSettings, flag: &settingsAutoPinned)
             updateMicPreview()
         }
     }
     /// Cermin: pratinjau kamera depan. Kamera hanya menyala selama panel ini tampil.
     @Published var showingMirror = false {
         didSet {
-            if showingMirror {
-                showingLibrary = false
-                showingSettings = false
-                // Notch otomatis disematkan selama Cermin terbuka, supaya tidak menutup sendiri
-                // saat kursor bergeser ke jendela lain.
-                if !isPinned {
-                    isPinned = true
-                    mirrorAutoPinned = true
-                }
-            } else if mirrorAutoPinned {
-                // Hanya melepas pin yang dipasang otomatis; pin buatan Anda sendiri tidak disentuh.
-                isPinned = false
-                mirrorAutoPinned = false
-            }
+            if showingMirror { showingLibrary = false; showingSettings = false }
+            updateAutoPin(active: showingMirror, flag: &mirrorAutoPinned)
             updateMicPreview()
         }
     }
+    private var settingsAutoPinned = false
     private var mirrorAutoPinned = false
+
+    private func updateAutoPin(active: Bool, flag: inout Bool) {
+        if active {
+            // Notch otomatis disematkan selama panel ini terbuka, supaya tidak menutup sendiri.
+            if !isPinned {
+                isPinned = true
+                flag = true
+            }
+        } else if flag {
+            // Hanya melepas pin yang dipasang otomatis; pin buatan Anda sendiri tidak disentuh.
+            isPinned = false
+            flag = false
+        }
+    }
 
     // Pengaturan (tersimpan)
     /// Notch Memoir ikut terlihat di rekaman Layar penuh.
@@ -278,9 +282,11 @@ final class RecorderModel: ObservableObject {
     struct TabSession {
         let requestID: String
         let bundleID: String
+        let tabID: Int
         let base: URL
         let micEnabled: Bool
     }
+    @Published var activeSource: SourceID?
     var tabSession: TabSession?
     var tabTimeout: Task<Void, Never>?
     var tabStartedAt = Date()
@@ -328,8 +334,7 @@ final class RecorderModel: ObservableObject {
             self?.sendTabAnnotationCommand(cmd)
         }
         annotation.onFocusTab = { [weak self] in
-            guard let id = self?.tabSession?.bundleID else { return }
-            NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
+            self?.focusRecordingSource()
         }
         engine.onMutedSpeech = { [weak self] on in
             Task { @MainActor in self?.handleMutedSpeech(on) }
@@ -773,6 +778,7 @@ final class RecorderModel: ObservableObject {
                         return
                     }
                     follow = capture.followed
+                    activeSource = selected
                     activeAnnotationTarget = onlyAudio ? .none : capture.annotationTarget
                     activeAnnotationDisplayID = onlyAudio ? nil : capture.displayID
                     annotation.isTabMode = false
@@ -1007,6 +1013,7 @@ final class RecorderModel: ObservableObject {
             isDiscarding = false
             activeUsesMic = false
             isStartingTabMic = false
+            activeSource = nil
             selectedSource = nil
             openedApp = nil
             pickerTab = .apps

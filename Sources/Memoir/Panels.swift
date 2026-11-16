@@ -120,8 +120,9 @@ struct SettingsPanel: View {
                         toggle(L10n.settingsEnableShortcuts, detail: L10n.settingsEnableShortcutsDetail,
                                isOn: $model.shortcutsEnabled)
                         if model.shortcutsEnabled {
-                            VStack(spacing: 8) {
-                                ForEach(HotKeys.Action.allCases, id: \.self) { action in
+                            let actions = HotKeys.Action.allCases
+                            VStack(spacing: 6) {
+                                ForEach(Array(actions.enumerated()), id: \.element) { index, action in
                                     HStack {
                                         Text(action.title).font(.system(size: 11))
                                         Spacer()
@@ -135,7 +136,10 @@ struct SettingsPanel: View {
                                             .padding(.horizontal, 8).padding(.vertical, 3)
                                             .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.12)))
                                     }
-                                    .padding(.vertical, 1)
+                                    .padding(.vertical, 2)
+                                    if index < actions.count - 1 {
+                                        sectionDivider
+                                    }
                                 }
                             }
                             .padding(.top, 6)

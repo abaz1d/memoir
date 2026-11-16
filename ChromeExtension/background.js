@@ -115,6 +115,19 @@ function onHostMessage(msg) {
     case 'annotate':
       handleAnnotateFromHost(msg);
       break;
+    case 'focusTab':
+      if (typeof msg.tabId === 'number') { focusBrowserTab(msg.tabId); }
+      break;
+  }
+}
+
+async function focusBrowserTab(tabId) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    await chrome.tabs.update(tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+  } catch (e) {
+    console.warn('[Memoir] gagal mengaktifkan tab:', e);
   }
 }
 
@@ -222,12 +235,7 @@ async function requestCapture(tabId, requestId, audioOnly, maxHeight) {
   };
   updateBadge();
 
-  try {
-    await chrome.tabs.update(tabId, { active: true });
-    await chrome.windows.update(tab.windowId, { focused: true });
-  } catch (e) {
-    console.warn('[Memoir] gagal mengaktifkan tab:', e);
-  }
+  await focusBrowserTab(tabId);
 
   if (pending?.requestId !== requestId) return; // keburu dibatalkan
   send({ type: 'status', requestId, state: 'confirm', needsIconClick: true });

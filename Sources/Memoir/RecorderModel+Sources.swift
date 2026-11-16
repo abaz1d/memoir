@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import AVFoundation
 import ScreenCaptureKit
 
@@ -473,6 +474,51 @@ extension RecorderModel {
         if title.count > 60 { title = String(title.prefix(60)).trimmingCharacters(in: .whitespaces) + "…" }
         title = title.trimmingCharacters(in: CharacterSet(charactersIn: " ."))
         return title.isEmpty ? nil : title
+    }
+
+    var canFocusRecordingSource: Bool {
+        guard phase == .recording, let source = activeSource else { return false }
+        switch source {
+        case .app, .window, .tab: return true
+        case .display: return false
+        }
+    }
+
+    /// Membawa fokus langsung ke aplikasi, jendela, atau tab browser yang sedang direkam.
+    func focusRecordingSource() {
+        guard let source = activeSource else { return }
+        switch source {
+        case .tab(let bundleID, let tabID):
+            if let req = tabSession?.requestID {
+                bridge.focusTab(tabID: tabID, requestID: req)
+            }
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.activate()
+        case .app(let pid):
+            NSRunningApplication(processIdentifier: pid)?.activate()
+        case .window(let wid):
+            let scWin = apps.flatMap(\.windows).first(where: { $0.id == wid })?.window
+                ?? shareable?.windows.first(where: { $0.windowID == wid })
+            guard let pid = scWin?.owningApplication?.processID else { return }
+            NSRunningApplication(processIdentifier: pid)?.activate()
+            // Tanpa memicu dialog Accessibility: hanya naikkan jendela spesifik jika izin sudah aktif.
+            if AXIsProcessTrusted(), let title = scWin?.title, !title.isEmpty {
+                let appEl = AXUIElementCreateApplication(pid)
+                var ref: CFTypeRef?
+                if AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &ref) == .success,
+                   let axWindows = ref as? [AXUIElement] {
+                    for axWin in axWindows {
+                        var tRef: CFTypeRef?
+                        if AXUIElementCopyAttributeValue(axWin, kAXTitleAttribute as CFString, &tRef) == .success,
+                           (tRef as? String) == title {
+                            AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
+                            break
+                        }
+                    }
+                }
+            }
+        case .display:
+            break
+        }
     }
 
     // MARK: - Mikrofon

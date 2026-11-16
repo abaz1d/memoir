@@ -404,11 +404,22 @@ struct NotchView: View {
     private var recordingContent: some View {
         let label = model.activeLabel
         return VStack(alignment: .leading, spacing: 12) {
-            // Preview besar di tengah saat notch di-hover.
+            // Preview besar di tengah saat notch di-hover. Klik = langsung pindah ke aplikasi/tab yang direkam.
             if model.showsPreview {
-                pipImage(iconSize: 22)
+                let previewBox = pipImage(iconSize: 22)
                     .frame(maxWidth: .infinity)
                     .frame(height: previewHeight)
+                if model.canFocusRecordingSource {
+                    Button { model.focusRecordingSource() } label: {
+                        previewBox
+                            .contentShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.notch)
+                    .accessibilityLabel(L10n.focusSourceHelp)
+                    .help(L10n.focusSourceHelp)
+                } else {
+                    previewBox
+                }
             }
             if model.mutedSpeech {
                 HStack(spacing: 8) {
