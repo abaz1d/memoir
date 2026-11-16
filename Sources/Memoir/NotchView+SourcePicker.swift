@@ -37,7 +37,7 @@ extension NotchView {
             HStack(spacing: 5) {
                 Image(systemName: model.selectionLabel == nil ? "circle.dashed" : "checkmark.circle.fill")
                     .font(.system(size: 10))
-                    .foregroundColor(model.selectionLabel == nil ? .white.opacity(0.4) : .green)
+                    .foregroundColor(.white.opacity(model.selectionLabel == nil ? 0.4 : 0.9))
                 MarqueeText(text: model.selectionLabel ?? L10n.nothingSelected,
                             color: .white.opacity(0.65))
                     .id(model.selectionLabel ?? "")
@@ -215,11 +215,13 @@ extension NotchView {
                 }
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 12))
-                    .foregroundColor(selected ? .green : .white.opacity(0.3))
+                    .foregroundColor(.white.opacity(selected ? 0.95 : 0.3))
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
             .background(RoundedRectangle(cornerRadius: 7)
                 .fill(selected ? Color.white.opacity(0.14) : Color.white.opacity(0.03)))
+            .overlay(RoundedRectangle(cornerRadius: 7)
+                .strokeBorder(Color.white.opacity(selected ? 0.35 : 0), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -260,7 +262,7 @@ extension NotchView {
                     .frame(height: 100)
                     .clipShape(RoundedRectangle(cornerRadius: 7))
                     .overlay(RoundedRectangle(cornerRadius: 7)
-                        .strokeBorder(selected ? Color.green : Color.white.opacity(0.08), lineWidth: selected ? 2 : 1))
+                        .strokeBorder(Color.white.opacity(selected ? 0.9 : 0.08), lineWidth: selected ? 2 : 1))
                     .scaleEffect(selected ? 1 : 0.985)
                     .animation(.spring(response: 0.25, dampingFraction: 0.8), value: selected)
 
@@ -307,7 +309,7 @@ extension NotchView {
                     Text(L10n.connectButton).font(.system(size: 11, weight: .semibold))
                 }
                 .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Color.accentColor))
+                .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.18)))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

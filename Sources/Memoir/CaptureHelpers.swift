@@ -124,6 +124,10 @@ final class CaptureAudioMeter {
               let pointer, length > 0 else { return 0 }
 
         let isFloat = asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0
+        let channels = max(Int(asbd.mChannelsPerFrame), 1)
+        let nonInterleaved = asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
+        // Lebar satu sample dalam byte (24-bit bisa 3 byte rapat atau 4 byte).
+        let sampleBytes = asbd.mBytesPerFrame > 0 ? Int(asbd.mBytesPerFrame) / (nonInterleaved ? 1 : channels) : 0
         var sum: Float = 0
         var count = 0
         if isFloat && asbd.mBitsPerChannel == 32 {
@@ -135,6 +139,25 @@ final class CaptureAudioMeter {
             count = length / 2
             pointer.withMemoryRebound(to: Int16.self, capacity: count) { p in
                 for i in 0..<count { let v = Float(p[i]) / 32768; sum += v * v }
+            }
+        } else if !isFloat && asbd.mBitsPerChannel == 24 && sampleBytes == 3 {
+            count = length / 3
+            pointer.withMemoryRebound(to: UInt8.self, capacity: length) { p in
+                for i in 0..<count {
+                    let b = i * 3
+                    var v = Int32(p[b]) | (Int32(p[b + 1]) << 8) | (Int32(p[b + 2]) << 16)
+                    if v & 0x80_0000 != 0 { v |= ~Int32(0xFF_FFFF) }
+                    let f = Float(v) / 8_388_608
+                    sum += f * f
+                }
+            }
+        } else if !isFloat && (asbd.mBitsPerChannel == 32 || (asbd.mBitsPerChannel == 24 && sampleBytes == 4)) {
+            // 24-bit dalam wadah 4 byte: rata atas = skala 32-bit, rata bawah = skala 24-bit.
+            let alignedHigh = asbd.mFormatFlags & kAudioFormatFlagIsAlignedHigh != 0
+            let scale: Float = asbd.mBitsPerChannel == 32 || alignedHigh ? 2_147_483_648 : 8_388_608
+            count = length / 4
+            pointer.withMemoryRebound(to: Int32.self, capacity: count) { p in
+                for i in 0..<count { let v = Float(p[i]) / scale; sum += v * v }
             }
         }
         guard count > 0 else { return 0 }

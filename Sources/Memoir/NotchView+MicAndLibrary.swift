@@ -429,7 +429,8 @@ private struct MicLevelMeter: View {
         let silentLabel = L10n.meterSilentLabel
         let dbValue = Int((min(max(meter.value, 0), 1) * 50 - 50).rounded())
         let readout = !active ? "" : (meter.value < 0.03 ? silentLabel : "\(dbValue) dB")
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active || reduceMotion)) { _ in
+        // Dengan "Kurangi gerakan", meter tetap diperbarui (lebih jarang) supaya level tetap terbaca.
+        TimelineView(.animation(minimumInterval: reduceMotion ? 0.2 : 1.0 / 30, paused: !active)) { _ in
             Canvas { context, size in
                 let level = Double(min(max(active ? meter.value : 0, 0), 1))
                 let readoutWidth: CGFloat = 44
@@ -452,13 +453,7 @@ private struct MicLevelMeter: View {
                     let path = Path(roundedRect: rect, cornerRadius: barWidth / 2)
                     let color: Color
                     if i < activeBars && level > 0.02 {
-                        if ratio > 0.85 {
-                            color = .red
-                        } else if ratio > 0.65 {
-                            color = .orange
-                        } else {
-                            color = .green
-                        }
+                        color = ratio > 0.85 ? .red : .white.opacity(0.85)
                     } else {
                         color = .white.opacity(0.12)
                     }
@@ -467,7 +462,7 @@ private struct MicLevelMeter: View {
 
                 let db = Int((level * 50 - 50).rounded())
                 let label = level < 0.03 ? silentLabel : "\(db) dB"
-                let labelColor: Color = level >= 0.85 ? .red : (level >= 0.65 ? .orange : (level >= 0.08 ? .green : .white.opacity(0.45)))
+                let labelColor: Color = level >= 0.85 ? .red : .white.opacity(level >= 0.08 ? 0.75 : 0.45)
                 let resolved = context.resolve(
                     Text(label)
                         .font(.system(size: 10, design: .monospaced))

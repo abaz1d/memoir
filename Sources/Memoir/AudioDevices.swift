@@ -76,17 +76,24 @@ enum AudioDevices {
 
     /// Memantau perubahan volume input dari luar (mis. System Settings) dan mengembalikan closure untuk berhenti memantau.
     static func observeInputVolume(uid: String, handler: @escaping (Float) -> Void) -> (() -> Void)? {
-        guard let id = deviceID(forUID: uid), let primary = volumeTargets(for: id).first else { return nil }
-        var addr = primary
+        guard let id = deviceID(forUID: uid) else { return nil }
         let block: AudioObjectPropertyListenerBlock = { _, _ in
             if let state = inputVolumeState(uid: uid) {
                 handler(state.volume)
             }
         }
-        guard AudioObjectAddPropertyListenerBlock(id, &addr, .main, block) == noErr else { return nil }
+        // Pantau semua kanal: sebagian mic hanya mengubah volume per kanal, bukan elemen main.
+        var added: [AudioObjectPropertyAddress] = []
+        for target in volumeTargets(for: id) {
+            var addr = target
+            if AudioObjectAddPropertyListenerBlock(id, &addr, .main, block) == noErr { added.append(target) }
+        }
+        guard !added.isEmpty else { return nil }
         return {
-            var removeAddr = primary
-            AudioObjectRemovePropertyListenerBlock(id, &removeAddr, .main, block)
+            for target in added {
+                var removeAddr = target
+                AudioObjectRemovePropertyListenerBlock(id, &removeAddr, .main, block)
+            }
         }
     }
 
@@ -133,16 +140,17 @@ enum AudioDevices {
     }
 
     private static func volumeTargets(for id: AudioDeviceID) -> [AudioObjectPropertyAddress] {
-        var virtual = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioObjectPropertyScopeInput)
-        if AudioObjectHasProperty(id, &virtual) {
-            return [virtual]
-        }
+        // Utamakan VolumeScalar per elemen (main + tiap kanal): ini yang diubah slider System Settings
+        // untuk mic bawaan dan kebanyakan mic USB.
         let channels = max(inputChannels(id), 1)
         let elements = [kAudioObjectPropertyElementMain] + (1...channels).map { AudioObjectPropertyElement($0) }
-        return elements.compactMap { element in
+        let scalars: [AudioObjectPropertyAddress] = elements.compactMap { element in
             var addr = address(kAudioDevicePropertyVolumeScalar, scope: kAudioObjectPropertyScopeInput, element: element)
             return AudioObjectHasProperty(id, &addr) ? addr : nil
         }
+        if !scalars.isEmpty { return scalars }
+        var virtual = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioObjectPropertyScopeInput)
+        return AudioObjectHasProperty(id, &virtual) ? [virtual] : []
     }
 
     private static func float32(_ id: AudioDeviceID, _ addr: inout AudioObjectPropertyAddress) -> Float? {
