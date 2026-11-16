@@ -248,13 +248,12 @@ struct NotchAuraBackground: View {
                 }
                 .frame(width: glowW, height: glowH)
                 .padding(18)
-                // Masking vertikal di koordinat 0.25x: tepi atas layar tetap bersih, namun pendaran sudah penuh naik menyelimuti bagian atas kontainer.
+                // Masking vertikal di koordinat 0.25x (top smallShape di y = 18): tepi paling atas bersih (1pt), lalu meruncing halus mengikuti lengkungan topRadius kontainer.
                 .mask {
-                    let topClear = 18.0 + max(topInset - 22, 6) * 0.25
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: topClear)
+                        Color.clear.frame(height: 18.25)
                         LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
-                            .frame(height: 3.0)
+                            .frame(height: 2.5)
                         Color.white
                     }
                 }
