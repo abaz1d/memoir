@@ -217,6 +217,12 @@ struct NotchView: View {
             }
             .id(model.phase)
             .transition(Motion.phaseChange)
+            if model.phase == .idle,
+               !model.showingSettings, !model.showingLibrary, !model.showingMirror,
+               model.isAnnotating {
+                AnnotationDropdownTray(annotation: model.annotation)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
             if model.phase == .idle || model.message != nil {
                 footer
             }
@@ -444,7 +450,7 @@ struct NotchView: View {
                     .foregroundColor(.white.opacity(0.6))
                     .fixedSize()
             }
-            // Kontrol: tiga ikon netral (buang, mic, tandai) + tombol gabung jeda & selesai.
+            // Kontrol: ikon aksi (buang, mic, tandai, corat-coret) + tombol gabung jeda & selesai.
             Group {
                 if confirmDiscard {
                     discardConfirmRow
@@ -453,6 +459,10 @@ struct NotchView: View {
                 }
             }
             .animation(.easeOut(duration: 0.16), value: confirmDiscard)
+            if model.canAnnotateInRecording && model.isAnnotating {
+                AnnotationDropdownTray(annotation: model.annotation)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
     }
 
@@ -461,6 +471,9 @@ struct NotchView: View {
             trashButton
             micButton(compact: true)
             flagMarkerButton
+            if model.canAnnotateInRecording {
+                AnnotateRecordingButton(model: model, annotation: model.annotation)
+            }
             Spacer(minLength: 8)
             splitPauseFinishButton
         }
@@ -653,6 +666,8 @@ struct NotchView: View {
                 .help(model.isPinned ? L10n.pinnedHelp : L10n.pinA11y)
 
                 if !inPanel {
+                    AnnotateFooterButton(model: model, annotation: model.annotation)
+
                     Button { model.showingMirror = true } label: {
                         Image(systemName: "person.crop.square")
                             .font(.system(size: 11, weight: .medium))
@@ -717,5 +732,150 @@ struct NotchView: View {
         }
         .padding(.horizontal, 7).padding(.vertical, 3)
         .background(Capsule().fill(Color.white.opacity(isWarning ? 0.14 : 0.08)))
+    }
+}
+
+private struct AnnotateFooterButton: View {
+    let model: RecorderModel
+    @ObservedObject var annotation: AnnotationModel
+
+    var body: some View {
+        Button { model.toggleAnnotation() } label: {
+            Image(systemName: "scribble.variable")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(annotation.isActive ? .black : .white)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(annotation.isActive ? Color.white.opacity(0.9) : Color.white.opacity(0.12)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.notch)
+        .accessibilityLabel(L10n.annotateTitle)
+        .help(L10n.annotateHelp)
+    }
+}
+
+private struct AnnotateRecordingButton: View {
+    let model: RecorderModel
+    @ObservedObject var annotation: AnnotationModel
+
+    var body: some View {
+        Button { model.toggleAnnotation() } label: {
+            Image(systemName: "scribble.variable")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(annotation.isActive ? .black : .white)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(annotation.isActive ? Color.white.opacity(0.9) : Color.white.opacity(0.14)))
+                .hairline(Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.notch)
+        .animation(.easeOut(duration: 0.15), value: annotation.isActive)
+        .accessibilityLabel(L10n.annotateTitle)
+        .help(L10n.annotateHelp)
+    }
+}
+
+/// Dropdown alat & warna corat-coret yang tampil langsung di dalam card Notch.
+private struct AnnotationDropdownTray: View {
+    @ObservedObject var annotation: AnnotationModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            toolButton(.pointer, active: annotation.tool == .pointer) {
+                annotation.selectPointer()
+            }
+
+            divider
+
+            ForEach([AnnotationTool.pen, .rect, .arrow]) { item in
+                toolButton(item, active: annotation.tool == item) {
+                    annotation.selectDrawingTool(item)
+                }
+            }
+
+            divider
+
+            ForEach(AnnotationColor.allCases) { swatch in
+                let on = annotation.color == swatch
+                Button { annotation.selectColor(swatch) } label: {
+                    Circle()
+                        .fill(swatch.swiftUIColor)
+                        .frame(width: 14, height: 14)
+                        .overlay(Circle().strokeBorder(.white, lineWidth: on ? 2 : 0))
+                        .frame(width: 22, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.notch)
+                .accessibilityLabel(swatch.rawValue)
+            }
+
+            Spacer(minLength: 0)
+
+            Button { annotation.undo() } label: {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white.opacity(annotation.canUndo ? 0.85 : 0.3))
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.08)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.notch)
+            .disabled(!annotation.canUndo)
+            .accessibilityLabel(L10n.annotateUndo)
+            .help(L10n.annotateUndo)
+
+            Button { annotation.clear() } label: {
+                BroomIcon(size: 13)
+                    .foregroundColor(.white.opacity(annotation.hasStrokes ? 0.85 : 0.3))
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.08)))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.notch)
+            .disabled(!annotation.hasStrokes)
+            .accessibilityLabel(L10n.annotateClear)
+            .help(L10n.annotateClear)
+
+            Button {
+                withAnimation(Motion.spring) {
+                    annotation.deactivate(clearStrokes: true)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundColor(.white.opacity(0.75))
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(Color.white.opacity(0.14)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.notch)
+            .accessibilityLabel(L10n.annotateClose)
+            .help(L10n.annotateClose)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .surface(10, fill: 0.08)
+    }
+
+    private func toolButton(_ item: AnnotationTool, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: item.icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(active ? .black : .white.opacity(0.85))
+                .frame(width: 26, height: 26)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(active ? Color.white.opacity(0.92) : Color.white.opacity(0.08)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.notch)
+        .accessibilityLabel(item.title)
+        .help(item.title)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.14))
+            .frame(width: 1, height: 16)
+            .padding(.horizontal, 1)
     }
 }

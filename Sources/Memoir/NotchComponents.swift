@@ -256,6 +256,45 @@ private struct FlagMarkerShape: Shape {
     }
 }
 
+/// Ikon sapu untuk menghapus semua coretan layar.
+struct BroomIcon: View {
+    var size: CGFloat = 13
+
+    var body: some View {
+        BroomShape()
+            .frame(width: size, height: size)
+    }
+}
+
+private struct BroomShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 24
+        let sy = rect.height / 24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * sx, y: rect.minY + y * sy)
+        }
+        var path = Path()
+        path.move(to: p(15, 3))
+        path.addLine(to: p(17.5, 4.5))
+        path.addLine(to: p(12.5, 12.5))
+        path.addLine(to: p(10, 11))
+        path.closeSubpath()
+
+        path.move(to: p(7, 11))
+        path.addLine(to: p(15.5, 14.5))
+        path.addLine(to: p(13.5, 21))
+        path.addLine(to: p(11, 20.5))
+        path.addLine(to: p(11.5, 17.5))
+        path.addLine(to: p(9.5, 20.2))
+        path.addLine(to: p(7.2, 19.6))
+        path.addLine(to: p(8.2, 16.5))
+        path.addLine(to: p(6.2, 19))
+        path.addLine(to: p(4, 17.8))
+        path.closeSubpath()
+        return path
+    }
+}
+
 // MARK: - Scrollbar macOS rounded (selalu tampil saat bisa di-scroll)
 
 /// ScrollView vertikal dengan jalur & thumb scrollbar rounded bergaya macOS yang menempel di sisi kanan.

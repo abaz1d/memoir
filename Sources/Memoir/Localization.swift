@@ -257,6 +257,24 @@ enum L10n {
         tr(id: "Akses kamera belum diizinkan. Aktifkan Memoir di Pengaturan Sistem → Kamera.",
            en: "Camera access is off. Turn on Memoir in System Settings → Camera.")
     }
+    static var annotateTitle: String { tr(id: "Corat-coret", en: "Annotate") }
+    static var annotateHelp: String {
+        tr(id: "Corat-coret layar (⌃⌥D)", en: "Annotate screen (⌃⌥D)")
+    }
+    static var annotatePointer: String { tr(id: "Kursor (klik tembus)", en: "Cursor (click through)") }
+    static var annotatePen: String { tr(id: "Coret bebas", en: "Freehand") }
+    static var annotateRect: String { tr(id: "Kotak", en: "Rectangle") }
+    static var annotateArrow: String { tr(id: "Panah", en: "Arrow") }
+    static var annotateUndo: String { tr(id: "Urungkan (⌘Z)", en: "Undo (⌘Z)") }
+    static var annotateClear: String { tr(id: "Hapus semua coretan", en: "Clear all drawings") }
+    static var annotateCollapse: String { tr(id: "Ciutkan toolbar", en: "Collapse toolbar") }
+    static var annotateExpand: String { tr(id: "Lebarkan toolbar", en: "Expand toolbar") }
+    static var annotateClose: String { tr(id: "Tutup corat-coret", en: "Close annotation") }
+    static var annotateToolsHelp: String { tr(id: "Alat & warna", en: "Tools & colors") }
+    static var annotateTabUnsupportedMessage: String {
+        tr(id: "Halaman browser ini membatasi skrip corat-coret.",
+           en: "This browser page restricts drawing scripts.")
+    }
     static var dismissBannerA11y: String { tr(id: "Tutup pesan status", en: "Dismiss status message") }
 
     static var networkOffline: String { "Offline" }
@@ -559,6 +577,7 @@ enum L10n {
     static var hotkeyTogglePause: String { tr(id: "Jeda / Lanjut", en: "Pause / Resume") }
     static var hotkeyToggleMute: String { tr(id: "Mute / Unmute mic", en: "Mute / Unmute mic") }
     static var hotkeyMark: String { tr(id: "Tandai momen", en: "Mark moment") }
+    static var hotkeyToggleAnnotate: String { tr(id: "Corat-coret layar", en: "Screen annotation") }
     static var settingsFolderSection: String { "Folder" }
     static var settingsOpenFolder: String {
         tr(id: "Buka ~/Movies/Memoir", en: "Open ~/Movies/Memoir")

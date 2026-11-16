@@ -11,6 +11,7 @@
     "nativeMessaging",
     "tabs",
     "activeTab",
+    "scripting",
     "alarms",
     "storage"
   ],

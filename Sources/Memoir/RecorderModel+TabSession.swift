@@ -18,6 +18,14 @@ extension RecorderModel {
         activeMode = .tab
         activeAudioOnly = audioOnly
         preview = nil
+        activeAnnotationTarget = .none
+        activeAnnotationDisplayID = nil
+        annotation.strokes = []
+        annotation.draft = nil
+        annotation.isTabMode = !audioOnly
+        if audioOnly && annotation.isActive {
+            annotation.deactivate(clearStrokes: true)
+        }
         phase = .waiting
         // Bawa browser ke depan supaya popup konfirmasi terlihat.
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.activate()
@@ -28,6 +36,16 @@ extension RecorderModel {
         switch status.state {
         case "recording":
             guard phase == .waiting else { return }
+            activeAnnotationTarget = .none
+            activeAnnotationDisplayID = nil
+            annotation.isTabMode = !activeAudioOnly
+            annotation.tabStrokeCount = 0
+            annotation.tabSupported = true
+            if activeAudioOnly && annotation.isActive {
+                annotation.deactivate(clearStrokes: true)
+            } else if annotation.isActive {
+                annotation.syncAll()
+            }
             beginRecordingClock()
             tabStartedAt = Date()
             micOffset = 0

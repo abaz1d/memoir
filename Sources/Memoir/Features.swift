@@ -51,7 +51,7 @@ enum MarkerStore {
 /// Shortcut keyboard yang bekerja di aplikasi mana pun (Carbon hot key; tidak butuh izin Accessibility).
 final class HotKeys {
     enum Action: UInt32, CaseIterable {
-        case toggleRecord = 1, togglePause, toggleMute, mark
+        case toggleRecord = 1, togglePause, toggleMute, mark, toggleAnnotate
 
         var title: String {
             switch self {
@@ -59,6 +59,7 @@ final class HotKeys {
             case .togglePause: return L10n.hotkeyTogglePause
             case .toggleMute: return L10n.hotkeyToggleMute
             case .mark: return L10n.hotkeyMark
+            case .toggleAnnotate: return L10n.hotkeyToggleAnnotate
             }
         }
     }
@@ -74,6 +75,7 @@ final class HotKeys {
         .togglePause: Combo(keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(controlKey | optionKey), display: "⌃⌥P"),
         .toggleMute: Combo(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(controlKey | optionKey), display: "⌃⌥M"),
         .mark: Combo(keyCode: UInt32(kVK_ANSI_M), modifiers: UInt32(cmdKey | shiftKey), display: "⌘⇧M"),
+        .toggleAnnotate: Combo(keyCode: UInt32(kVK_ANSI_D), modifiers: UInt32(controlKey | optionKey), display: "⌃⌥D"),
     ]
 
     /// Dipanggil di main thread.

@@ -10,6 +10,7 @@ struct NotchLayoutKey: Hashable {
     let showingLibrary: Bool
     let showingSettings: Bool
     let showingMirror: Bool
+    let annotationOpen: Bool
     let detailOpen: Bool
     let showsPreview: Bool
     let mutedSpeech: Bool
@@ -242,6 +243,11 @@ final class RecorderModel: ObservableObject {
     var timer: Timer?
     /// Mode aplikasi: mengikuti jendela depan aplikasi selama merekam.
     var windowFollower: Task<Void, Never>?
+    /// Corat-coret layar (overlay macOS + komposit ke video / kanvas tab Chrome).
+    let annotation = AnnotationModel()
+    @Published var isAnnotating = false
+    var activeAnnotationTarget: AnnotationTarget = .none
+    @Published var activeAnnotationDisplayID: CGDirectDisplayID?
     private var startDate = Date()
     private var finalURL: URL?
     private var stopCompletions: [() -> Void] = []
@@ -289,7 +295,31 @@ final class RecorderModel: ObservableObject {
         bridge.onManifestsUpdated = { [weak self] in
             Task { @MainActor in self?.refreshBridgeInfo() }
         }
+        bridge.onAnnotateState = { [weak self] requestID, supported, count, escape in
+            Task { @MainActor in
+                guard let self, self.tabSession?.requestID == requestID else { return }
+                self.annotation.tabSupported = supported
+                if !supported {
+                    self.message = L10n.annotateTabUnsupportedMessage
+                }
+                if let count { self.annotation.tabStrokeCount = count }
+                if escape { self.annotation.selectPointer() }
+            }
+        }
         bridge.start()
+        annotation.onActiveChanged = { [weak self] active in
+            self?.isAnnotating = active
+        }
+        annotation.onSyncCapture = { [weak self] in
+            self?.syncCaptureAnnotations()
+        }
+        annotation.onTabCommand = { [weak self] cmd in
+            self?.sendTabAnnotationCommand(cmd)
+        }
+        annotation.onFocusTab = { [weak self] in
+            guard let id = self?.tabSession?.bundleID else { return }
+            NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
+        }
         engine.onMutedSpeech = { [weak self] on in
             Task { @MainActor in self?.handleMutedSpeech(on) }
         }
@@ -365,6 +395,44 @@ final class RecorderModel: ObservableObject {
         (phase == .recording || phase == .saving) && activeMode == .tab && !activeAudioOnly
     }
 
+    /// Corat-coret saat merekam tersedia untuk semua jenis rekaman video (Layar, Aplikasi, Jendela, Tab).
+    var canAnnotateInRecording: Bool {
+        activeMode == .tab && !activeAudioOnly
+    }
+
+    func toggleAnnotation() {
+        if phase == .recording && !canAnnotateInRecording { return }
+        if phase == .waiting || phase == .saving || phase == .countdown { return }
+        withAnimation(Motion.spring) {
+            annotation.toggle()
+        }
+    }
+
+    func syncCaptureAnnotations() {
+        engine.setAnnotations(AnnotationSnapshot(strokes: annotation.strokes,
+                                                 draft: annotation.draft,
+                                                 target: activeAnnotationTarget))
+    }
+
+    private func sendTabAnnotationCommand(_ cmd: AnnotationTabCommand) {
+        guard let session = tabSession else { return }
+        switch cmd {
+        case .syncState(let active, let tool, let color):
+            bridge.sendAnnotation([
+                "cmd": "state",
+                "active": active,
+                "tool": tool.rawValue,
+                "color": color.hex,
+            ], requestID: session.requestID)
+        case .undo:
+            bridge.sendAnnotation(["cmd": "undo"], requestID: session.requestID)
+        case .clear:
+            bridge.sendAnnotation(["cmd": "clear"], requestID: session.requestID)
+        case .destroy:
+            bridge.sendAnnotation(["cmd": "destroy"], requestID: session.requestID)
+        }
+    }
+
     var activeLabel: (title: String, icon: String) {
         if activeAudioOnly && activeMode == .tab { return (L10n.onlineAudioLabel, "waveform") }
         return (activeMode.title, activeMode.icon)
@@ -386,6 +454,7 @@ final class RecorderModel: ObservableObject {
                        showingLibrary: showingLibrary,
                        showingSettings: showingSettings,
                        showingMirror: showingMirror,
+                       annotationOpen: isAnnotating,
                        detailOpen: openedRecording != nil,
                        showsPreview: showsPreview,
                        mutedSpeech: mutedSpeech,
@@ -421,14 +490,15 @@ final class RecorderModel: ObservableObject {
         case .idle where showingLibrary:
             body = 556
         case .idle:
+            let tray: CGFloat = isAnnotating ? 48 : 0
             switch mode {
-            case .tab: body = 572
-            case .voiceMemo: body = 258 + micListHeight + (selectedMicIDs.count > 1 ? 30 : 0)
+            case .tab: body = 572 + tray
+            case .voiceMemo: body = 258 + micListHeight + (selectedMicIDs.count > 1 ? 30 : 0) + tray
             }
         case .countdown: body = 160
         case .waiting: body = 196
         case .recording, .saving:
-            body = 150 + (mutedSpeech ? 42 : 0) + (showsPreview ? 302 : 0)
+            body = 150 + (mutedSpeech ? 42 : 0) + (showsPreview ? 302 : 0) + (isAnnotating && canAnnotateInRecording ? 48 : 0)
         }
         return body + topInset
     }
@@ -514,6 +584,8 @@ final class RecorderModel: ObservableObject {
             if phase == .recording { toggleMute() }
         case .mark:
             addMarker()
+        case .toggleAnnotate:
+            toggleAnnotation()
         }
     }
 
@@ -690,6 +762,14 @@ final class RecorderModel: ObservableObject {
                         return
                     }
                     follow = capture.followed
+                    activeAnnotationTarget = onlyAudio ? .none : capture.annotationTarget
+                    activeAnnotationDisplayID = onlyAudio ? nil : capture.displayID
+                    annotation.isTabMode = false
+                    if onlyAudio && annotation.isActive {
+                        annotation.deactivate(clearStrokes: true)
+                    } else {
+                        syncCaptureAnnotations()
+                    }
                     source = onlyAudio
                         ? .audio(capture.filter, includeMic: micGranted)
                         : .video(capture.filter, pointSize: capture.pointSize, scale: capture.scale,
@@ -699,6 +779,10 @@ final class RecorderModel: ObservableObject {
                     if wantsMic && !micGranted { message = L10n.onlineMicDeniedMessage }
 
                 case .voiceMemo:
+                    activeAnnotationTarget = .none
+                    activeAnnotationDisplayID = nil
+                    annotation.isTabMode = false
+                    if annotation.isActive { annotation.deactivate(clearStrokes: true) }
                     guard micGranted else {
                         phase = .idle
                         message = L10n.micPermissionVoiceMemoMessage
@@ -896,6 +980,11 @@ final class RecorderModel: ObservableObject {
     func finishToIdle() {
         levels = [:]
         meter.value = 0
+        activeAnnotationTarget = .none
+        activeAnnotationDisplayID = nil
+        annotation.deactivate(clearStrokes: true)
+        annotation.isTabMode = false
+        syncCaptureAnnotations()
         // Semua perubahan tampilan dalam satu animasi, supaya ukuran notch dan isinya bergerak bersama.
         withAnimation(Motion.spring) {
             preview = nil

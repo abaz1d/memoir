@@ -53,9 +53,17 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     var onMutedSpeech: ((Bool) -> Void)?
     private var previewAt: CFAbsoluteTime = 0
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
+    private var annotationSnapshot = AnnotationSnapshot.empty
+    private var pixelBufferPool: CVPixelBufferPool?
+    private var poolSize: (Int, Int) = (0, 0)
+    private var cachedWindowFrame: (id: CGWindowID, frame: CGRect, at: CFAbsoluteTime)?
 
     func setMuted(_ value: Bool) {
         lock.lock(); muted = value; lock.unlock()
+    }
+
+    func setAnnotations(_ snapshot: AnnotationSnapshot) {
+        lock.lock(); annotationSnapshot = snapshot; lock.unlock()
     }
 
     private var isMuted: Bool {
@@ -75,6 +83,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         stopping = false
         pauses.reset()
         audioMeter.reset()
+        pixelBufferPool = nil
+        poolSize = (0, 0)
+        cachedWindowFrame = nil
 
         var micDevices: [AVCaptureDevice] = []
         var filter: SCContentFilter?
@@ -255,6 +266,130 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         if let cg = ciContext.createCGImage(image, from: image.extent) { onPreview(cg) }
     }
 
+    // MARK: - Komposit coretan ke video (selalu di `queue`)
+
+    private func compositeAnnotations(on sampleBuffer: CMSampleBuffer) -> CMSampleBuffer {
+        lock.lock()
+        let snapshot = annotationSnapshot
+        lock.unlock()
+        guard snapshot.hasContent,
+              let srcBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
+              let sourceBounds = resolveSourceBounds(for: snapshot.target),
+              sourceBounds.width > 1, sourceBounds.height > 1 else {
+            return sampleBuffer
+        }
+
+        let width = CVPixelBufferGetWidth(srcBuffer)
+        let height = CVPixelBufferGetHeight(srcBuffer)
+        guard width > 0, height > 0,
+              let pool = ensurePixelBufferPool(width: width, height: height) else {
+            return sampleBuffer
+        }
+
+        var dstOpt: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &dstOpt) == kCVReturnSuccess,
+              let dstBuffer = dstOpt else {
+            return sampleBuffer
+        }
+
+        CVPixelBufferLockBaseAddress(srcBuffer, .readOnly)
+        CVPixelBufferLockBaseAddress(dstBuffer, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(dstBuffer, [])
+            CVPixelBufferUnlockBaseAddress(srcBuffer, .readOnly)
+        }
+
+        guard let srcBase = CVPixelBufferGetBaseAddress(srcBuffer),
+              let dstBase = CVPixelBufferGetBaseAddress(dstBuffer) else {
+            return sampleBuffer
+        }
+
+        let srcBPR = CVPixelBufferGetBytesPerRow(srcBuffer)
+        let dstBPR = CVPixelBufferGetBytesPerRow(dstBuffer)
+        if srcBPR == dstBPR {
+            memcpy(dstBase, srcBase, srcBPR * height)
+        } else {
+            let rowBytes = min(srcBPR, dstBPR)
+            for y in 0..<height {
+                memcpy(dstBase.advanced(by: y * dstBPR), srcBase.advanced(by: y * srcBPR), rowBytes)
+            }
+        }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        guard let ctx = CGContext(data: dstBase, width: width, height: height,
+                                  bitsPerComponent: 8, bytesPerRow: dstBPR,
+                                  space: colorSpace, bitmapInfo: bitmapInfo) else {
+            return sampleBuffer
+        }
+
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: 1, y: -1)
+        let scale = CGSize(width: CGFloat(width) / sourceBounds.width,
+                           height: CGFloat(height) / sourceBounds.height)
+        for stroke in snapshot.allStrokes {
+            AnnotationRenderer.draw(stroke, origin: sourceBounds.origin, scale: scale, in: ctx)
+        }
+
+        var formatDesc: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault,
+                                                           imageBuffer: dstBuffer,
+                                                           formatDescriptionOut: &formatDesc) == noErr,
+              let formatDesc else {
+            return sampleBuffer
+        }
+        var timing = CMSampleTimingInfo(
+            duration: CMSampleBufferGetDuration(sampleBuffer),
+            presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
+            decodeTimeStamp: CMSampleBufferGetDecodeTimeStamp(sampleBuffer)
+        )
+        var outBuffer: CMSampleBuffer?
+        let status = CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault,
+                                                              imageBuffer: dstBuffer,
+                                                              formatDescription: formatDesc,
+                                                              sampleTiming: &timing,
+                                                              sampleBufferOut: &outBuffer)
+        return (status == noErr ? outBuffer : nil) ?? sampleBuffer
+    }
+
+    private func ensurePixelBufferPool(width: Int, height: Int) -> CVPixelBufferPool? {
+        if let pool = pixelBufferPool, poolSize == (width, height) { return pool }
+        let attrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: Int(kCVPixelFormatType_32BGRA),
+            kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+        ]
+        var pool: CVPixelBufferPool?
+        guard CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attrs as CFDictionary, &pool) == kCVReturnSuccess else {
+            return nil
+        }
+        pixelBufferPool = pool
+        poolSize = (width, height)
+        return pool
+    }
+
+    private func resolveSourceBounds(for target: AnnotationTarget) -> CGRect? {
+        switch target {
+        case .none:
+            return nil
+        case .display(let rect):
+            return rect
+        case .window(let wid):
+            let now = CFAbsoluteTimeGetCurrent()
+            if let cached = cachedWindowFrame, cached.id == wid, now - cached.at < 0.05 {
+                return cached.frame
+            }
+            guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], wid) as? [[String: Any]],
+                  let bounds = list.first?[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else {
+                return cachedWindowFrame?.id == wid ? cachedWindowFrame?.frame : nil
+            }
+            cachedWindowFrame = (wid, frame, now)
+            return frame
+        }
+    }
+
     private static func isCompleteFrame(_ buffer: CMSampleBuffer) -> Bool {
         guard let array = CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]],
@@ -317,8 +452,9 @@ extension CaptureEngine: SCStreamOutput, SCStreamDelegate {
         switch type {
         case .screen:
             guard videoInput != nil, Self.isCompleteFrame(sampleBuffer) else { return }
-            append(sampleBuffer, to: videoInput, isVideo: true)
-            reportPreview(sampleBuffer)
+            let composited = compositeAnnotations(on: sampleBuffer)
+            append(composited, to: videoInput, isVideo: true)
+            reportPreview(composited)
         case .audio:
             audioMeter.report(sampleBuffer, onLevel: onLevel)
             append(sampleBuffer, to: systemInput, isVideo: false)

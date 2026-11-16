@@ -19,6 +19,8 @@ final class Bridge: @unchecked Sendable {
     var onPreview: ((String, Data) -> Void)?
     /// requestID, level suara tab 0...1 (untuk gelombang di notch).
     var onLevel: ((String, Float) -> Void)?
+    /// requestID, supported, jumlah coretan di tab (opsional), keluar mode gambar via Esc.
+    var onAnnotateState: ((String, Bool, Int?, Bool) -> Void)?
     /// Dipanggil setelah manifest native host selesai didaftarkan di latar belakang.
     var onManifestsUpdated: (() -> Void)?
 
@@ -305,6 +307,13 @@ final class Bridge: @unchecked Sendable {
             guard let requestID = msg["requestId"] as? String else { return }
             finishCapture(requestID: requestID, error: msg["error"] as? String)
 
+        case "annotateState":
+            guard let requestID = msg["requestId"] as? String else { return }
+            let supported = msg["supported"] as? Bool ?? true
+            let count = msg["count"] as? Int
+            let escape = msg["escape"] as? Bool ?? false
+            onAnnotateState?(requestID, supported, count, escape)
+
         default:
             break
         }
@@ -352,6 +361,18 @@ final class Bridge: @unchecked Sendable {
 
     func setPaused(_ paused: Bool, requestID: String) {
         command(paused ? "pause" : "resume", requestID: requestID)
+    }
+
+    func sendAnnotation(_ fields: [String: Any], requestID: String) {
+        let conn: Connection? = locked {
+            guard let c = capture, c.requestID == requestID else { return nil }
+            return connections[c.fd]
+        }
+        guard let conn else { return }
+        var payload = fields
+        payload["type"] = "annotate"
+        payload["requestId"] = requestID
+        send(conn, payload)
     }
 
     /// Batalkan permintaan yang belum dikonfirmasi.

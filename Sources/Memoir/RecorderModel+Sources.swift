@@ -260,6 +260,9 @@ extension RecorderModel {
         var scale: CGFloat
         /// Mode aplikasi (video): jendela yang direkam, supaya bisa diikuti bila pindah jendela.
         var followed: (pid: pid_t, windowID: CGWindowID)?
+        /// Target koordinat untuk komposit corat-coret di CaptureEngine.
+        var annotationTarget: AnnotationTarget = .none
+        var displayID: CGDirectDisplayID? = nil
     }
 
     /// Filter + ukuran (point) + skala dari daftar jendela terbaru, skala diturunkan sesuai pilihan resolusi.
@@ -280,8 +283,17 @@ extension RecorderModel {
             if let window = Self.primaryWindow(of: pid, in: windows) {
                 target = CaptureTarget(filter: SCContentFilter(desktopIndependentWindow: window),
                                        pointSize: window.frame.size, scale: scale(for: window.frame),
-                                       followed: (pid, window.windowID))
+                                       followed: (pid, window.windowID),
+                                       annotationTarget: .window(window.windowID),
+                                       displayID: displayID(for: window.frame))
             }
+        case .window(let wid) where video:
+            guard let window = windows.first(where: { $0.windowID == wid })
+                    ?? apps.flatMap(\.windows).first(where: { $0.id == wid })?.window else { return nil }
+            target = CaptureTarget(filter: SCContentFilter(desktopIndependentWindow: window),
+                                   pointSize: window.frame.size, scale: scale(for: window.frame),
+                                   annotationTarget: .window(window.windowID),
+                                   displayID: displayID(for: window.frame))
         case .window(let wid):
             guard let window = windows.first(where: { $0.windowID == wid })
                     ?? apps.flatMap(\.windows).first(where: { $0.id == wid })?.window else { return nil }
@@ -292,7 +304,25 @@ extension RecorderModel {
         }
         // Layar penuh, mode audio saja (suara selalu per aplikasi), atau aplikasi tanpa jendela yang bisa dipakai.
         if target == nil, let native = nativeCaptureFilter(for: source) {
-            target = CaptureTarget(filter: native.0, pointSize: native.1, scale: native.2)
+            var ann: AnnotationTarget = .none
+            var did: CGDirectDisplayID? = nil
+            if video {
+                switch source {
+                case .display(let id):
+                    if let d = displays.first(where: { $0.id == id }) {
+                        ann = .display(d.display.frame)
+                        did = id
+                    }
+                case .app(let pid):
+                    if let app = apps.first(where: { $0.id == pid }), let d = display(for: app) {
+                        ann = .display(d.frame)
+                        did = d.displayID
+                    }
+                default: break
+                }
+            }
+            target = CaptureTarget(filter: native.0, pointSize: native.1, scale: native.2,
+                                   annotationTarget: ann, displayID: did)
         }
         guard var result = target else { return nil }
         if let maxHeight = resolution.maxHeight, result.pointSize.height * result.scale > maxHeight {
@@ -304,9 +334,14 @@ extension RecorderModel {
     /// Skala retina layar tempat bingkai (koordinat global, kiri-atas) berada.
     private func scale(for frame: CGRect) -> CGFloat {
         let maxScale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        guard let did = displayID(for: frame) else { return maxScale }
+        return Self.screen(for: did)?.backingScaleFactor ?? maxScale
+    }
+
+    private func displayID(for frame: CGRect) -> CGDirectDisplayID? {
         let mid = CGPoint(x: frame.midX, y: frame.midY)
-        guard let display = shareable?.displays.first(where: { $0.frame.contains(mid) }) else { return maxScale }
-        return Self.screen(for: display.displayID)?.backingScaleFactor ?? maxScale
+        return shareable?.displays.first(where: { $0.frame.contains(mid) })?.displayID
+            ?? displays.first?.id
     }
 
     /// Jendela utama aplikasi: jendela terdepannya bila sedang tampil, selain itu yang tampil & terbesar.
@@ -361,6 +396,8 @@ extension RecorderModel {
                       let window = content.windows.first(where: { $0.windowID == front.id }) else { continue }
                 guard let self, self.phase == .recording, !Task.isCancelled else { return }
                 await self.engine.updateFilter(SCContentFilter(desktopIndependentWindow: window))
+                self.activeAnnotationTarget = .window(front.id)
+                self.syncCaptureAnnotations()
                 current = front.id
                 currentArea = area
             }

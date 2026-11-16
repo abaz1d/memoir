@@ -36,9 +36,11 @@ final class NotchController {
     private let panelSize = CGSize(width: 760, height: 800)
     private let flash = ScreenFlash()
     private var flashSub: AnyCancellable?
+    private let annotationController: AnnotationController
 
     init(model: RecorderModel) {
         self.model = model
+        self.annotationController = AnnotationController(model: model)
         panel = NotchPanel(contentRect: NSRect(origin: .zero, size: panelSize),
                            styleMask: [.borderless, .nonactivatingPanel],
                            backing: .buffered, defer: false)
@@ -193,7 +195,7 @@ final class NotchController {
 
         if rect.contains(NSEvent.mouseLocation) {
             lastInside = Date()
-            if !model.expanded { setExpanded(true) }
+            if !model.expanded, NSEvent.pressedMouseButtons == 0 { setExpanded(true) }
         } else if model.expanded,
                   !shouldKeepOpen,
                   Date().timeIntervalSince(lastInside) > 0.4 {

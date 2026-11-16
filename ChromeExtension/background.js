@@ -112,6 +112,9 @@ function onHostMessage(msg) {
         send({ type: 'status', requestId: msg.requestId, state: 'cancelled' });
       }
       break;
+    case 'annotate':
+      handleAnnotateFromHost(msg);
+      break;
   }
 }
 
@@ -249,12 +252,16 @@ async function confirmCapture() {
     active = {
       requestId: p.requestId,
       tabId: p.tabId,
+      windowId: p.windowId,
       title: p.title,
       url: p.url,
       favIconUrl: p.favIconUrl,
       audioOnly: p.audioOnly,
       startedAt: Date.now(),
     };
+    if (!p.audioOnly) {
+      await ensureAnnotateScript(p.tabId);
+    }
     updateBadge();
     send({ type: 'status', requestId: p.requestId, state: 'recording', mime: res.mime });
     return { ok: true };
@@ -281,7 +288,44 @@ function cancelPending() {
 }
 
 function stopRecorder() {
+  if (active?.tabId) {
+    chrome.tabs.sendMessage(active.tabId, { target: 'annotate', cmd: 'destroy' }).catch(() => {});
+  }
   chrome.runtime.sendMessage({ target: 'offscreen', type: 'stop' }).catch(() => {});
+}
+
+// ---------- Corat-coret di tab (Content Script) ----------
+
+async function ensureAnnotateScript(tabId) {
+  try {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['annotate.js'] });
+    return true;
+  } catch (e) {
+    console.warn('[Memoir] annotate script gagal disuntikkan:', e?.message || e);
+    return false;
+  }
+}
+
+async function handleAnnotateFromHost(msg) {
+  if (!active || active.requestId !== msg.requestId || active.audioOnly) return;
+  const tabId = active.tabId;
+  if (msg.cmd === 'focus' || (msg.cmd === 'state' && msg.active && msg.tool !== 'pointer')) {
+    chrome.tabs.update(tabId, { active: true }).catch(() => {});
+    if (active.windowId) chrome.windows.update(active.windowId, { focused: true }).catch(() => {});
+  }
+  const payload = { target: 'annotate', ...msg };
+  try {
+    await chrome.tabs.sendMessage(tabId, payload);
+  } catch {
+    const ok = await ensureAnnotateScript(tabId);
+    if (!ok) {
+      send({ type: 'annotateState', requestId: active.requestId, supported: false, count: 0 });
+      return;
+    }
+    chrome.tabs.sendMessage(tabId, payload).catch(() => {
+      send({ type: 'annotateState', requestId: active.requestId, supported: false, count: 0 });
+    });
+  }
 }
 
 // ---------- Offscreen document ----------
@@ -346,9 +390,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     case 'done':
       // Selalu teruskan ke Memoir, supaya notch pasti kembali normal walau state di sini hilang.
       send({ type: 'done', requestId: msg.requestId, mime: msg.mime, error: msg.error });
-      if (active?.requestId === msg.requestId) active = null;
+      if (active?.requestId === msg.requestId) {
+        if (active.tabId) chrome.tabs.sendMessage(active.tabId, { target: 'annotate', cmd: 'destroy' }).catch(() => {});
+        active = null;
+      }
       updateBadge();
       closeOffscreen();
+      return;
+    case 'annotateCount':
+      send({ type: 'annotateState', requestId: msg.requestId, supported: true, count: msg.count ?? 0 });
+      return;
+    case 'annotateEscape':
+      send({ type: 'annotateState', requestId: msg.requestId, supported: true, escape: true });
       return;
   }
 });
