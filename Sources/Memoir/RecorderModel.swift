@@ -74,6 +74,10 @@ final class RecorderModel: ObservableObject {
     @Published var notchInRecording = Prefs.bool("memoir.notchInRecording") {
         didSet { Prefs.set("memoir.notchInRecording", notchInRecording) }
     }
+    /// Mode transkrip (Akurat / Cepat); dibaca WhisperEngine saat transkrip berikutnya dimulai.
+    @Published var transcriptMode: TranscriptMode = Prefs.bool("memoir.transcriptFast") ? .cepat : .akurat {
+        didSet { Prefs.set("memoir.transcriptFast", transcriptMode == .cepat) }
+    }
     /// Nama file memakai judul tab/jendela/aplikasi.
     @Published var autoName = Prefs.bool("memoir.autoName", default: true) {
         didSet { Prefs.set("memoir.autoName", autoName) }

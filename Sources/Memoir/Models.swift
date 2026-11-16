@@ -47,6 +47,18 @@ enum MemoOutput: String, CaseIterable, Identifiable {
     }
 }
 
+/// Mode transkrip: akurat (beam search) atau cepat (greedy). Disimpan di `memoir.transcriptFast`.
+enum TranscriptMode: String, CaseIterable, Identifiable {
+    case akurat, cepat
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .akurat: return L10n.transcriptModeAccurate
+        case .cepat: return L10n.transcriptModeFast
+        }
+    }
+}
+
 struct MicDevice: Identifiable, Hashable {
     let id: String
     let name: String

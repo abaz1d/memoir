@@ -11,7 +11,7 @@ struct TranscriptSegment: Codable, Hashable {
 
 struct Transcript: Codable, Hashable {
     var language: String
-    /// Mesin transkrip yang dipakai (mis. "whisper-large-v3-turbo-q5_0").
+    /// Mesin transkrip yang dipakai (mis. "whisper-large-v3-turbo-q8_0").
     var engine: String
     var created: Date
     var segments: [TranscriptSegment]
@@ -91,9 +91,10 @@ struct SegmentBuilder {
 
     private var segments: [TranscriptSegment] = []
 
-    mutating func add(start: Double, end: Double, rawText: String) {
+    mutating func add(start: Double, end: Double, rawText: String, noSpeechProb: Double = 0) {
         let cleaned = Self.clean(rawText)
         guard !cleaned.isEmpty else { return }
+        guard !Self.isHallucination(cleaned, noSpeechProb: noSpeechProb) else { return }
 
         let safeStart = max(0, start)
         let safeEnd = max(safeStart, end)
@@ -133,6 +134,31 @@ struct SegmentBuilder {
         stripped = stripped.components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
+        // Whisper kadang "macet" mengulang frasa yang sama berkali-kali: sisakan satu.
+        stripped = stripped.replacingOccurrences(
+            of: #"(?i)\b(.{3,60}?)(?:[\s,.]+\1){3,}"#,
+            with: "$1",
+            options: .regularExpression
+        )
         return stripped
+    }
+
+    /// Kalimat yang sering "dikarang" Whisper saat tidak ada ucapan (hening, musik, derau):
+    /// penutup video ala YouTube, kredit subtitle, atau gema dari konteks awal.
+    private static let phantomPhrases = [
+        "terima kasih telah menonton", "terima kasih sudah menonton", "terima kasih atas perhatiannya dan sampai jumpa",
+        "sampai jumpa di video selanjutnya", "sampai jumpa di video berikutnya",
+        "jangan lupa like", "jangan lupa subscribe", "like dan subscribe", "like, share, dan subscribe",
+        "subtitle by", "subtitles by", "terjemahan oleh", "diterjemahkan oleh", "amara.org",
+        "berikut transkrip rapat", "istilah teknis tetap dalam bahasa inggris",
+    ]
+
+    static func isHallucination(_ text: String, noSpeechProb: Double) -> Bool {
+        // Model sendiri hampir yakin tidak ada ucapan di bagian ini.
+        if noSpeechProb > 0.85 { return true }
+        let lowered = text.lowercased()
+        let words = lowered.split(separator: " ").count
+        // Frasa hantu hanya dibuang bila berdiri sendiri (baris pendek), bukan bagian kalimat panjang.
+        return words <= 12 && phantomPhrases.contains { lowered.contains($0) }
     }
 }

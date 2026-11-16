@@ -75,6 +75,23 @@ struct SettingsPanel: View {
                                detail: L10n.settingsAutoNameDetail,
                                isOn: $model.autoName)
                     }
+                    section(L10n.settingsTranscriptSection) {
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.settingsTranscriptModeTitle).font(.system(size: 12, weight: .medium))
+                                Text(model.transcriptMode == .cepat ? L10n.settingsTranscriptFastDetail
+                                                                    : L10n.settingsTranscriptAccurateDetail)
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.white.opacity(0.5))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            SegmentedPill(options: TranscriptMode.allCases,
+                                          selection: $model.transcriptMode,
+                                          horizontalPadding: 7,
+                                          title: \.title)
+                        }
+                    }
                     section(L10n.settingsWhileRecordingSection) {
                         toggle(L10n.settingsBlinkIndicator, detail: L10n.settingsBlinkDetail,
                                isOn: $model.blinkIndicator)

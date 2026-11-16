@@ -377,8 +377,8 @@ enum L10n {
            en: "Downloading Whisper model… \(percent)%")
     }
     static var transcriptDownloadingDetail: String {
-        tr(id: "Model large-v3-turbo diunduh sekali saja (±547 MB) lalu dipakai offline.",
-           en: "The large-v3-turbo model downloads once (~547 MB) and runs offline.")
+        tr(id: "Model large-v3-turbo diunduh sekali saja (±875 MB) lalu dipakai offline.",
+           en: "The large-v3-turbo model downloads once (~875 MB) and runs offline.")
     }
     static var transcriptPreparingTitle: String { tr(id: "Menyiapkan…", en: "Preparing…") }
     static var transcriptPreparingDetail: String {
@@ -478,6 +478,18 @@ enum L10n {
         tr(id: "Contoh: Memoir 2026-11-15 22.30.15 · Weekly Sync (Google Meet).mp4",
            en: "Example: Memoir 2026-11-15 22.30.15 · Weekly Sync (Google Meet).mp4")
     }
+    static var settingsTranscriptSection: String { tr(id: "Transkrip", en: "Transcript") }
+    static var settingsTranscriptModeTitle: String { tr(id: "Mode transkrip", en: "Transcription mode") }
+    static var settingsTranscriptAccurateDetail: String {
+        tr(id: "Hasil paling rapi, prosesnya lebih lama. Berlaku untuk transkrip berikutnya.",
+           en: "Cleanest result, takes longer. Applies to the next transcript.")
+    }
+    static var settingsTranscriptFastDetail: String {
+        tr(id: "Sekitar 2× lebih cepat, akurasi sedikit turun. Berlaku untuk transkrip berikutnya.",
+           en: "About 2× faster, slightly less accurate. Applies to the next transcript.")
+    }
+    static var transcriptModeAccurate: String { tr(id: "Akurat", en: "Accurate") }
+    static var transcriptModeFast: String { tr(id: "Cepat", en: "Fast") }
     static var settingsWhileRecordingSection: String {
         tr(id: "Saat merekam", en: "While Recording")
     }
