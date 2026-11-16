@@ -12,9 +12,9 @@ const VIDEO_MIMES = [
 ];
 const AUDIO_MIMES = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
 
-// Preview untuk PiP di notch: kecil & terkompres supaya ringan.
-const PREVIEW_WIDTH = 320;
-const PREVIEW_QUALITY = 0.5;
+// Preview untuk PiP di notch: seukuran lebar panel (~514pt), cukup tajam namun tetap ringan di 2 fps.
+const PREVIEW_WIDTH = 560;
+const PREVIEW_QUALITY = 0.68;
 const PREVIEW_INTERVAL_MS = 500;
 const LEVEL_INTERVAL_MS = 120;
 

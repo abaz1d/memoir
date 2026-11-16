@@ -168,7 +168,10 @@ struct NotchView: View {
         ZStack {
             Color.white.opacity(0.08)
             if let image = model.preview {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
             } else {
                 Image(systemName: "video.fill")
                     .font(.system(size: iconSize))

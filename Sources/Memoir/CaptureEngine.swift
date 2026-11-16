@@ -244,7 +244,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         guard now - previewAt >= 0.33 else { return }   // ±3 gambar per detik cukup untuk PiP
         previewAt = now
         var image = CIImage(cvPixelBuffer: pixels)
-        let scale = min(1, 320 / max(image.extent.width, 1))   // kecil supaya ringan
+        let scale = min(1, 560 / max(image.extent.width, 1))   // seukuran lebar preview expand (~514pt), tetap ringan
         image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         if let cg = ciContext.createCGImage(image, from: image.extent) { onPreview(cg) }
     }
