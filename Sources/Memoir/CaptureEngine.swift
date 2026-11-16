@@ -47,7 +47,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     var onInterrupted: (() -> Void)?
     /// Level suara 0...1 (puncak semua sumber), dikirim ±30x per detik. Dipanggil dari antrean capture.
     var onLevel: ((Float) -> Void)?
-    /// Gambar kecil dari video yang sedang direkam (±7 fps saat tutup, ±15 fps saat terbuka), untuk PiP.
+    /// Gambar kecil dari video yang sedang direkam (±7 fps saat tutup, 30 fps saat terbuka), untuk PiP.
     var onPreview: ((CGImage) -> Void)?
     /// true = Anda terdeteksi bicara (>1 detik) padahal mic sedang mute; false = sudah berhenti / unmute.
     var onMutedSpeech: ((Bool) -> Void)?
@@ -64,7 +64,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     }
 
     func setPreviewHighRate(_ high: Bool) {
-        lock.lock(); previewInterval = high ? 0.066 : 0.14; lock.unlock()
+        lock.lock(); previewInterval = high ? 0 : 0.14; lock.unlock()
     }
 
     func setAnnotations(_ snapshot: AnnotationSnapshot) {

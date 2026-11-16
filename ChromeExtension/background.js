@@ -442,8 +442,14 @@ async function handleAnnotateFromHost(msg) {
   if (!active || active.requestId !== msg.requestId || active.audioOnly) return;
   const tabId = active.tabId;
   if (msg.cmd === 'focus' || (msg.cmd === 'state' && msg.active && msg.tool !== 'pointer')) {
-    chrome.tabs.update(tabId, { active: true }).catch(() => {});
-    if (active.windowId) chrome.windows.update(active.windowId, { focused: true }).catch(() => {});
+    chrome.tabs.get(tabId).then((tab) => {
+      if (!tab.active) chrome.tabs.update(tabId, { active: true }).catch(() => {});
+    }).catch(() => {});
+    if (active.windowId) {
+      chrome.windows.get(active.windowId).then((win) => {
+        if (!win.focused) chrome.windows.update(active.windowId, { focused: true }).catch(() => {});
+      }).catch(() => {});
+    }
   }
   const payload = { target: 'annotate', ...msg };
   try {

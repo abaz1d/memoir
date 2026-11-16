@@ -20,7 +20,7 @@ extension RecorderModel {
         activeSource = .tab(bundleID: bundleID, tabID: tabID)
         activeMode = .tab
         activeAudioOnly = audioOnly
-        preview = nil
+        setPreview(nil)
         activeAnnotationTarget = .none
         activeAnnotationDisplayID = nil
         annotation.strokes = []

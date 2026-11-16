@@ -22,6 +22,12 @@ struct NotchLayoutKey: Hashable {
     let language: AppLanguage
 }
 
+/// Buffer terpisah untuk gambar pratinjau live (hingga 30 fps) agar tidak memicu re-render seluruh NotchView.
+@MainActor
+final class PreviewBuffer: ObservableObject {
+    @Published var image: NSImage?
+}
+
 @MainActor
 final class RecorderModel: ObservableObject {
     @Published var language: AppLanguage = Prefs.raw("memoir.language", default: .system) {
@@ -176,8 +182,9 @@ final class RecorderModel: ObservableObject {
     var player: AVAudioPlayer?
     var playTimer: Timer?
 
-    /// Gambar live dari yang sedang direkam (PiP).
-    @Published var preview: NSImage?
+    /// Rasio tinggi/lebar preview saat ini; hanya berubah bila dimensi sumber berubah (tidak tiap frame).
+    @Published var previewAspect: CGFloat?
+    let previewBuffer = PreviewBuffer()
     @Published var isMuted = false
     @Published var isDiscarding = false
     @Published var elapsed: TimeInterval = 0
@@ -308,7 +315,7 @@ final class RecorderModel: ObservableObject {
         bridge.onPreview = { [weak self] requestID, data in
             Task { @MainActor in
                 guard let self, self.tabSession?.requestID == requestID, self.phase == .recording else { return }
-                self.preview = NSImage(data: data)
+                self.setPreview(NSImage(data: data))
             }
         }
         bridge.onManifestsUpdated = { [weak self] in
@@ -354,7 +361,7 @@ final class RecorderModel: ObservableObject {
         engine.onPreview = { [weak self] image in
             Task { @MainActor in
                 guard let self, self.phase == .recording, self.showsPreview else { return }
-                self.preview = NSImage(cgImage: image, size: .zero)
+                self.setPreview(NSImage(cgImage: image, size: .zero))
             }
         }
 
@@ -858,7 +865,7 @@ final class RecorderModel: ObservableObject {
 
                 engine.setMuted(isMuted)
                 engine.setPreviewHighRate(expanded)
-                preview = nil
+                setPreview(nil)
                 if mode != .tab { activeAudioOnly = false }
                 try await engine.start(source: source, outputURL: output)
 
@@ -1033,6 +1040,17 @@ final class RecorderModel: ObservableObject {
         windowFollower = nil
     }
 
+    func setPreview(_ image: NSImage?) {
+        previewBuffer.image = image
+        guard let image, image.size.width > 1, image.size.height > 1 else {
+            if image == nil, previewAspect != nil { previewAspect = nil }
+            return
+        }
+        let aspect = image.size.height / image.size.width
+        if let existing = previewAspect, abs(existing - aspect) <= 0.01 { return }
+        previewAspect = aspect
+    }
+
     /// Bila sumber aplikasi/jendela tidak mengirim frame video sama sekali (umumnya karena jendela
     /// ter-minimize di Dock atau app di-hide dengan ⌘H), bangunkan sumber lalu beri peringatan bila masih kosong.
     private func scheduleVideoFrameCheck() {
@@ -1044,10 +1062,10 @@ final class RecorderModel: ObservableObject {
         }
         videoStallTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
-            guard let self, !Task.isCancelled, self.phase == .recording, self.preview == nil else { return }
+            guard let self, !Task.isCancelled, self.phase == .recording, self.previewBuffer.image == nil else { return }
             self.focusRecordingSource()
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled, self.phase == .recording, self.preview == nil else { return }
+            guard !Task.isCancelled, self.phase == .recording, self.previewBuffer.image == nil else { return }
             self.message = L10n.windowMinimizedWarning
         }
     }
@@ -1072,9 +1090,9 @@ final class RecorderModel: ObservableObject {
         annotation.deactivate(clearStrokes: true)
         annotation.isTabMode = false
         syncCaptureAnnotations()
+        setPreview(nil)
         // Semua perubahan tampilan dalam satu animasi, supaya ukuran notch dan isinya bergerak bersama.
         withAnimation(Motion.spring) {
-            preview = nil
             markers = []
             markFlash = nil
             mutedSpeech = false

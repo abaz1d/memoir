@@ -12,6 +12,28 @@ private struct ExpandedHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+private struct PipPreviewView: View {
+    @ObservedObject var buffer: PreviewBuffer
+    let iconSize: CGFloat
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.08)
+            if let image = buffer.image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.medium)
+                    .aspectRatio(contentMode: .fit)
+            } else {
+                Image(systemName: "video.fill")
+                    .font(.system(size: iconSize))
+                    .foregroundColor(.white.opacity(0.45))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: iconSize > 12 ? 10 : 4))
+    }
+}
+
 struct NotchView: View {
     @ObservedObject var model: RecorderModel
     /// File yang sedang dikonfirmasi untuk dihapus dari daftar rekaman.
@@ -189,20 +211,7 @@ struct NotchView: View {
 
     /// Gambar live dari yang sedang direkam; ikon kamera selama gambar pertama belum datang.
     private func pipImage(iconSize: CGFloat) -> some View {
-        ZStack {
-            Color.white.opacity(0.08)
-            if let image = model.preview {
-                Image(nsImage: image)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-            } else {
-                Image(systemName: "video.fill")
-                    .font(.system(size: iconSize))
-                    .foregroundColor(.white.opacity(0.45))
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: iconSize > 12 ? 10 : 4))
+        PipPreviewView(buffer: model.previewBuffer, iconSize: iconSize)
     }
 
     // MARK: - Terbuka
@@ -546,11 +555,10 @@ struct NotchView: View {
 
     private var previewHeight: CGFloat {
         let width = model.expandedSize.width - 32
-        guard let image = model.preview, image.size.width > 1, image.size.height > 1 else {
+        guard let aspect = model.previewAspect, aspect > 0 else {
             return (width * 9 / 16).rounded()
         }
-        let scaled = width * (image.size.height / image.size.width)
-        return min(max(scaled.rounded(), 200), 340)
+        return min(max((width * aspect).rounded(), 200), 340)
     }
 
     private var flagMarkerButton: some View {
