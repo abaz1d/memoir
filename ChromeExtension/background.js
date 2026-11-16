@@ -61,6 +61,7 @@ function send(msg) {
 
 function onAppGone() {
   appConnected = false;
+  if (pending?.tabId) hideHint(pending.tabId);
   pending = null;
   // Tanpa Memoir, rekaman tidak punya tempat disimpan: hentikan.
   if (active) {
@@ -97,6 +98,7 @@ function onHostMessage(msg) {
       break;
     case 'cancel':
       if (pending?.requestId === msg.requestId) {
+        hideHint(pending.tabId);
         pending = null;
         updateBadge();
       } else if (active?.requestId === msg.requestId) {
@@ -119,6 +121,7 @@ function onHostMessage(msg) {
           stopRecorder();
         }
       } else if (pending?.requestId === msg.requestId) {
+        hideHint(pending.tabId);
         pending = null;
         updateBadge();
         send({ type: 'status', requestId: msg.requestId, state: 'cancelled' });
@@ -227,7 +230,10 @@ chrome.tabs.onActivated.addListener(scheduleTabs);
 chrome.tabs.onMoved.addListener(scheduleTabs);
 chrome.tabs.onAttached.addListener(scheduleTabs);
 chrome.tabs.onDetached.addListener(scheduleTabs);
-chrome.tabs.onUpdated.addListener((_id, info) => {
+chrome.tabs.onUpdated.addListener((tabId, info) => {
+  if (pending?.tabId === tabId && info.status === 'complete') {
+    showHint(tabId);
+  }
   if ('title' in info || 'url' in info || 'audible' in info || 'favIconUrl' in info || info.status === 'complete') {
     scheduleTabs();
   }
@@ -276,6 +282,11 @@ async function requestCapture(tabId, requestId, audioOnly, maxHeight, deferStart
   await focusBrowserTab(tabId);
 
   if (pending?.requestId !== requestId) return; // keburu dibatalkan
+  await showHint(tabId);
+  if (pending?.requestId !== requestId) {
+    hideHint(tabId);
+    return;
+  }
   send({ type: 'status', requestId, state: 'confirm', needsIconClick: true });
 }
 
@@ -284,6 +295,7 @@ async function confirmCapture() {
   if (!p) return { ok: false, error: t('Tidak ada permintaan rekam dari Memoir.', 'No recording request from Memoir.') };
   try {
     const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: p.tabId });
+    await hideHint(p.tabId);
     await ensureOffscreen();
     const res = await chrome.runtime.sendMessage({
       target: 'offscreen',
@@ -340,6 +352,7 @@ async function confirmCapture() {
       return { ok: false, needsIconClick: true, error: message };
     }
     pending = null;
+    hideHint(p.tabId);
     updateBadge();
     await closeOffscreen();
     send({ type: 'status', requestId: p.requestId, state: 'error', message });
@@ -380,9 +393,30 @@ function abortArmedCapture() {
 
 function cancelPending() {
   if (!pending) return;
+  hideHint(pending.tabId);
   send({ type: 'status', requestId: pending.requestId, state: 'cancelled' });
   pending = null;
   updateBadge();
+}
+
+async function showHint(tabId) {
+  try {
+    const [settings, cmds] = await Promise.all([
+      chrome.action.getUserSettings?.().catch(() => ({ isOnToolbar: true })),
+      chrome.commands.getAll?.().catch(() => []),
+    ]);
+    const isOnToolbar = settings?.isOnToolbar ?? true;
+    const shortcut = cmds?.find((c) => c.name === '_execute_action')?.shortcut || '';
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['hint.js'] });
+    await chrome.tabs.sendMessage(tabId, { target: 'hint', cmd: 'show', isOnToolbar, shortcut });
+  } catch {
+    // Halaman chrome:// atau Web Store tidak mengizinkan injeksi script; abaikan.
+  }
+}
+
+async function hideHint(tabId) {
+  if (typeof tabId !== 'number') return;
+  await chrome.tabs.sendMessage(tabId, { target: 'hint', cmd: 'hide' }).catch(() => {});
 }
 
 function stopRecorder() {
