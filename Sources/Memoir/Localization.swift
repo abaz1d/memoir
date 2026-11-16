@@ -238,6 +238,10 @@ enum L10n {
         tr(id: "Klik untuk membuka sumber yang sedang direkam",
            en: "Click to switch to the recording source")
     }
+    static var windowMinimizedWarning: String {
+        tr(id: "Jendela sedang di-minimize/tersembunyi — tampilkan jendela agar video tidak hitam.",
+           en: "Window appears minimized or hidden — show it onscreen so the video isn't black.")
+    }
 
     // MARK: - Footer & Ping
 

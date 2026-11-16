@@ -421,6 +421,7 @@ extension RecorderModel {
                 guard let self, self.phase == .recording, !Task.isCancelled else { return }
                 await self.engine.updateFilter(SCContentFilter(desktopIndependentWindow: window))
                 self.activeAnnotationTarget = .window(front.id)
+                self.activeAnnotationDisplayID = self.displayID(for: window.frame)
                 self.syncCaptureAnnotations()
                 current = front.id
                 currentArea = area
@@ -494,30 +495,49 @@ extension RecorderModel {
             }
             NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.activate()
         case .app(let pid):
-            NSRunningApplication(processIdentifier: pid)?.activate()
+            activateAndRestoreApp(pid: pid, windowTitle: nil)
         case .window(let wid):
             let scWin = apps.flatMap(\.windows).first(where: { $0.id == wid })?.window
                 ?? shareable?.windows.first(where: { $0.windowID == wid })
             guard let pid = scWin?.owningApplication?.processID else { return }
-            NSRunningApplication(processIdentifier: pid)?.activate()
-            // Tanpa memicu dialog Accessibility: hanya naikkan jendela spesifik jika izin sudah aktif.
-            if AXIsProcessTrusted(), let title = scWin?.title, !title.isEmpty {
-                let appEl = AXUIElementCreateApplication(pid)
-                var ref: CFTypeRef?
-                if AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &ref) == .success,
-                   let axWindows = ref as? [AXUIElement] {
-                    for axWin in axWindows {
-                        var tRef: CFTypeRef?
-                        if AXUIElementCopyAttributeValue(axWin, kAXTitleAttribute as CFString, &tRef) == .success,
-                           (tRef as? String) == title {
-                            AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
-                            break
-                        }
-                    }
-                }
-            }
+            activateAndRestoreApp(pid: pid, windowTitle: scWin?.title)
         case .display:
             break
+        }
+    }
+
+    private func activateAndRestoreApp(pid: pid_t, windowTitle: String?) {
+        if let running = NSRunningApplication(processIdentifier: pid) {
+            if running.isHidden { running.unhide() }
+            // Bila tidak ada jendela yang tampil di layar (mis. ter-minimize ke Dock),
+            // openApplication bertindak seperti klik ikon Dock dan memunculkan jendelanya tanpa perlu izin Accessibility.
+            if Self.frontWindow(of: pid) == nil, let url = running.bundleURL {
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = true
+                NSWorkspace.shared.openApplication(at: url, configuration: config)
+            } else {
+                running.activate()
+            }
+        }
+        // Tanpa memicu dialog Accessibility: hanya un-minimize & naikkan jendela spesifik jika izin sudah aktif.
+        guard AXIsProcessTrusted() else { return }
+        let appEl = AXUIElementCreateApplication(pid)
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &ref) == .success,
+              let axWindows = ref as? [AXUIElement] else { return }
+        let target: AXUIElement?
+        if let windowTitle, !windowTitle.isEmpty {
+            target = axWindows.first { win in
+                var tRef: CFTypeRef?
+                return AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &tRef) == .success
+                    && (tRef as? String) == windowTitle
+            } ?? axWindows.first
+        } else {
+            target = axWindows.first
+        }
+        if let target {
+            AXUIElementSetAttributeValue(target, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            AXUIElementPerformAction(target, kAXRaiseAction as CFString)
         }
     }
 

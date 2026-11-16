@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import SwiftUI
 
 extension RecorderModel {
     // MARK: - Rekam tab browser (lewat ekstensi Chrome)
@@ -9,7 +10,8 @@ extension RecorderModel {
         let part = FileManager.default.temporaryDirectory.appendingPathComponent("memoir-tab-\(requestID).part")
         guard bridge.requestCapture(bundleID: bundleID, tabID: tabID, requestID: requestID,
                                     fileURL: part, audioOnly: audioOnly,
-                                    maxHeight: resolution.tabMaxHeight) else {
+                                    maxHeight: resolution.tabMaxHeight,
+                                    deferStart: countdownDelay.rawValue > 0) else {
             phase = .idle
             message = L10n.browserNotConnectedMessage
             return
@@ -35,8 +37,19 @@ extension RecorderModel {
     func handleTabStatus(_ status: Bridge.Status) {
         guard let session = tabSession, session.requestID == status.requestID else { return }
         switch status.state {
-        case "recording":
+        case "confirmed":
             guard phase == .waiting else { return }
+            let delay = countdownDelay.rawValue
+            if delay > 0 {
+                startCountdown(seconds: delay) { [weak self] in
+                    guard let self, let current = self.tabSession, current.requestID == session.requestID else { return }
+                    self.bridge.beginTabRecording(requestID: current.requestID)
+                }
+            } else {
+                bridge.beginTabRecording(requestID: session.requestID)
+            }
+        case "recording":
+            guard phase == .waiting || phase == .countdown else { return }
             activeAnnotationTarget = .none
             activeAnnotationDisplayID = nil
             annotation.isTabMode = !activeAudioOnly
@@ -50,6 +63,7 @@ extension RecorderModel {
             beginRecordingClock()
             tabStartedAt = Date()
             micOffset = 0
+            syncTabControlState()
             if session.micEnabled { Task { await startTabMic(requestID: session.requestID) } }
         case "cancelled":
             endTabSession(message: L10n.tabCancelledMessage)
@@ -65,6 +79,7 @@ extension RecorderModel {
         guard let mic = AVCaptureDevice.default(for: .audio) else {
             activeUsesMic = false
             message = L10n.tabMicMissingMessage
+            syncTabControlState()
             return
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("memoir-mic-\(UUID().uuidString).mov")
@@ -79,10 +94,70 @@ extension RecorderModel {
         } catch {
             activeUsesMic = false
             message = L10n.tabMicFailedMessage
+            syncTabControlState()
             return
         }
         // Rekaman tab keburu selesai saat mic baru menyala.
         if tabSession?.requestID != requestID { _ = await engine.stop() }
+    }
+
+    func syncTabControlState() {
+        guard let session = tabSession, phase == .recording else { return }
+        bridge.sendControlState([
+            "paused": isPaused,
+            "muted": !activeUsesMic || isMuted,
+            "usesMic": activeUsesMic,
+            "annotating": annotation.isActive,
+            "canAnnotate": canAnnotateInRecording,
+            "tool": annotation.tool.rawValue,
+            "color": annotation.color.rawValue,
+            "canUndo": annotation.canUndo,
+            "hasStrokes": annotation.hasStrokes,
+            "markFlash": markFlash != nil,
+            "elapsed": recordingTime,
+        ], requestID: session.requestID)
+    }
+
+    func handleTabControl(requestID: String, payload: [String: Any]) {
+        guard let session = tabSession, session.requestID == requestID, phase == .recording, !isDiscarding else { return }
+        guard let action = payload["action"] as? String else { return }
+        switch action {
+        case "togglePause":
+            togglePause()
+        case "toggleMute":
+            toggleMute()
+        case "mark":
+            addMarker()
+        case "discard":
+            discard()
+        case "stop":
+            stop()
+        case "toggleAnnotate":
+            toggleAnnotation()
+        case "annotateTool":
+            if let raw = payload["tool"] as? String {
+                if raw == AnnotationTool.pointer.rawValue {
+                    annotation.selectPointer()
+                } else if let tool = AnnotationTool(rawValue: raw) {
+                    annotation.selectDrawingTool(tool)
+                }
+            }
+        case "annotateColor":
+            if let raw = payload["color"] as? String, let color = AnnotationColor(rawValue: raw) {
+                annotation.selectColor(color)
+            }
+        case "annotateUndo":
+            annotation.undo()
+        case "annotateClear":
+            annotation.clear()
+        case "annotateClose":
+            withAnimation(Motion.spring) {
+                annotation.deactivate(clearStrokes: true)
+            }
+        default:
+            break
+        }
+        syncTabControlState()
     }
 
     func handleTabFinished(requestID: String, file: URL?, ext: String, error: String?) {
@@ -105,6 +180,7 @@ extension RecorderModel {
 
     func endTabSession(message text: String) {
         invalidateTimers()
+        countdownRemaining = 0
         tabSession = nil
         activeSource = nil
         message = text

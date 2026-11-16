@@ -63,7 +63,10 @@ function onAppGone() {
   appConnected = false;
   pending = null;
   // Tanpa Memoir, rekaman tidak punya tempat disimpan: hentikan.
-  if (active) stopRecorder();
+  if (active) {
+    if (active.armed) abortArmedCapture();
+    else stopRecorder();
+  }
   updateBadge();
 }
 
@@ -87,25 +90,34 @@ function onHostMessage(msg) {
       updateBadge();
       break;
     case 'capture':
-      requestCapture(msg.tabId, msg.requestId, !!msg.audioOnly, msg.maxHeight || 1080);
+      requestCapture(msg.tabId, msg.requestId, !!msg.audioOnly, msg.maxHeight || 1080, !!msg.deferStart);
+      break;
+    case 'begin':
+      beginArmedCapture(msg.requestId);
       break;
     case 'cancel':
       if (pending?.requestId === msg.requestId) {
         pending = null;
         updateBadge();
       } else if (active?.requestId === msg.requestId) {
-        stopRecorder(); // Memoir sudah membatalkan; jangan biarkan tab terus direkam
+        if (active.armed) abortArmedCapture();
+        else stopRecorder(); // Memoir sudah membatalkan; jangan biarkan tab terus direkam
       }
       break;
     case 'pause':
     case 'resume':
-      if (active?.requestId === msg.requestId) {
+      if (active?.requestId === msg.requestId && !active.armed) {
         chrome.runtime.sendMessage({ target: 'offscreen', type: msg.type }).catch(() => {});
       }
       break;
     case 'stop':
       if (active?.requestId === msg.requestId) {
-        stopRecorder();
+        if (active.armed) {
+          abortArmedCapture();
+          send({ type: 'status', requestId: msg.requestId, state: 'cancelled' });
+        } else {
+          stopRecorder();
+        }
       } else if (pending?.requestId === msg.requestId) {
         pending = null;
         updateBadge();
@@ -114,6 +126,26 @@ function onHostMessage(msg) {
       break;
     case 'annotate':
       handleAnnotateFromHost(msg);
+      break;
+    case 'controlState':
+      if (active?.requestId === msg.requestId) {
+        active.controls = {
+          paused: !!msg.paused,
+          muted: !!msg.muted,
+          usesMic: !!msg.usesMic,
+          annotating: !!msg.annotating,
+          canAnnotate: msg.canAnnotate !== false,
+          tool: msg.tool || 'pen',
+          color: msg.color || 'red',
+          canUndo: !!msg.canUndo,
+          hasStrokes: !!msg.hasStrokes,
+          markFlash: !!msg.markFlash,
+          elapsed: typeof msg.elapsed === 'number' ? msg.elapsed : 0,
+          syncedAt: Date.now(),
+        };
+        saveState();
+        chrome.runtime.sendMessage({ target: 'popup', type: 'controlState', controls: active.controls }).catch(() => {});
+      }
       break;
     case 'focusTab':
       if (typeof msg.tabId === 'number') { focusBrowserTab(msg.tabId); }
@@ -206,6 +238,11 @@ chrome.tabs.onRemoved.addListener((tabId) => {
     pending = null;
     updateBadge();
   }
+  if (active?.armed && active.tabId === tabId) {
+    const requestId = active.requestId;
+    abortArmedCapture();
+    send({ type: 'status', requestId, state: 'error', message: t('Tab ditutup sebelum rekaman dimulai.', 'Tab was closed before recording started.') });
+  }
   scheduleTabs();
 });
 
@@ -213,7 +250,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function requestCapture(tabId, requestId, audioOnly, maxHeight) {
+async function requestCapture(tabId, requestId, audioOnly, maxHeight, deferStart) {
   const fail = (message) => send({ type: 'status', requestId, state: 'error', message });
   if (active) return fail(t('Masih ada tab lain yang sedang direkam.', 'Another tab is already being recorded.'));
 
@@ -232,6 +269,7 @@ async function requestCapture(tabId, requestId, audioOnly, maxHeight) {
     favIconUrl: tab.favIconUrl || '',
     audioOnly,
     maxHeight,
+    deferStart,
   };
   updateBadge();
 
@@ -254,6 +292,7 @@ async function confirmCapture() {
       requestId: p.requestId,
       audioOnly: p.audioOnly,
       maxHeight: p.maxHeight,
+      deferStart: !!p.deferStart,
     });
     if (!res?.ok) throw new Error(res?.error || t('Gagal mulai merekam.', 'Failed to start recording.'));
     pending = null;
@@ -265,8 +304,28 @@ async function confirmCapture() {
       url: p.url,
       favIconUrl: p.favIconUrl,
       audioOnly: p.audioOnly,
-      startedAt: Date.now(),
+      armed: !!p.deferStart,
+      startedAt: p.deferStart ? null : Date.now(),
+      controls: {
+        paused: false,
+        muted: true,
+        usesMic: false,
+        annotating: false,
+        canAnnotate: !p.audioOnly,
+        tool: 'pen',
+        color: 'red',
+        canUndo: false,
+        hasStrokes: false,
+        markFlash: false,
+        elapsed: 0,
+        syncedAt: Date.now(),
+      },
     };
+    if (p.deferStart) {
+      updateBadge();
+      send({ type: 'status', requestId: p.requestId, state: 'confirmed', mime: res.mime });
+      return { ok: true };
+    }
     if (!p.audioOnly) {
       await ensureAnnotateScript(p.tabId);
     }
@@ -286,6 +345,37 @@ async function confirmCapture() {
     send({ type: 'status', requestId: p.requestId, state: 'error', message });
     return { ok: false, error: message };
   }
+}
+
+async function beginArmedCapture(requestId) {
+  if (!active || active.requestId !== requestId || !active.armed) return;
+  try {
+    const res = await chrome.runtime.sendMessage({ target: 'offscreen', type: 'begin', requestId });
+    if (!res?.ok) throw new Error(res?.error || t('Gagal mulai merekam.', 'Failed to start recording.'));
+    if (!active || active.requestId !== requestId) return;
+    active.armed = false;
+    active.startedAt = Date.now();
+    if (active.controls) {
+      active.controls.elapsed = 0;
+      active.controls.syncedAt = active.startedAt;
+    }
+    if (!active.audioOnly) {
+      await ensureAnnotateScript(active.tabId);
+    }
+    updateBadge();
+    send({ type: 'status', requestId, state: 'recording', mime: res.mime });
+  } catch (e) {
+    const message = e?.message || String(e);
+    abortArmedCapture();
+    send({ type: 'status', requestId, state: 'error', message });
+  }
+}
+
+function abortArmedCapture() {
+  active = null;
+  updateBadge();
+  chrome.runtime.sendMessage({ target: 'offscreen', type: 'abort' }).catch(() => {});
+  closeOffscreen();
 }
 
 function cancelPending() {
@@ -382,8 +472,38 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       cancelPending();
       sendResponse({ ok: true });
       return;
+    case 'cancelArmed':
+      if (active?.armed) {
+        const requestId = active.requestId;
+        abortArmedCapture();
+        send({ type: 'status', requestId, state: 'cancelled' });
+      }
+      sendResponse({ ok: true });
+      return;
+    case 'aborted':
+      if (active?.armed && active.requestId === msg.requestId) {
+        abortArmedCapture();
+        send({ type: 'status', requestId: msg.requestId, state: 'error', message: t('Tab ditutup sebelum rekaman dimulai.', 'Tab was closed before recording started.') });
+      }
+      return;
     case 'stop':
       stopRecorder();
+      sendResponse({ ok: true });
+      return;
+    case 'control':
+      if (active && !active.armed) {
+        if (port && appConnected) {
+          send({
+            type: 'control',
+            requestId: active.requestId,
+            action: msg.action,
+            tool: msg.tool,
+            color: msg.color,
+          });
+        } else if (msg.action === 'stop' || msg.action === 'discard') {
+          stopRecorder();
+        }
+      }
       sendResponse({ ok: true });
       return;
     // Diteruskan tanpa syarat: Memoir sendiri mencocokkan requestId. Dulu potongan dibuang bila
@@ -423,7 +543,11 @@ function updateBadge() {
   let text = ' ';
   let color = '#1e8e3e'; // hijau: terhubung ke Memoir
   let title = t('Memoir: terhubung', 'Memoir: connected');
-  if (active) {
+  if (active?.armed) {
+    text = '…';
+    color = '#f29900';
+    title = t(`Memoir: bersiap merekam "${active.title}"`, `Memoir: preparing to record "${active.title}"`);
+  } else if (active) {
     text = 'REC';
     color = '#d93025';
     title = t(`Memoir: merekam "${active.title}"`, `Memoir: recording "${active.title}"`);

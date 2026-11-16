@@ -236,6 +236,7 @@ final class RecorderModel: ObservableObject {
     @Published var expanded = false {
         didSet {
             updateMicPreview()
+            engine.setPreviewHighRate(expanded)
             if !expanded { cancelThumbnails() }
         }
     }
@@ -258,6 +259,7 @@ final class RecorderModel: ObservableObject {
     var timer: Timer?
     /// Mode aplikasi: mengikuti jendela depan aplikasi selama merekam.
     var windowFollower: Task<Void, Never>?
+    private var videoStallTask: Task<Void, Never>?
     /// Corat-coret layar (overlay macOS + komposit ke video / kanvas tab Chrome).
     let annotation = AnnotationModel()
     @Published var isAnnotating = false
@@ -321,11 +323,16 @@ final class RecorderModel: ObservableObject {
                 }
                 if let count { self.annotation.tabStrokeCount = count }
                 if escape { self.annotation.selectPointer() }
+                self.syncTabControlState()
             }
+        }
+        bridge.onControl = { [weak self] requestID, payload in
+            Task { @MainActor in self?.handleTabControl(requestID: requestID, payload: payload) }
         }
         bridge.start()
         annotation.onActiveChanged = { [weak self] active in
             self?.isAnnotating = active
+            self?.syncTabControlState()
         }
         annotation.onSyncCapture = { [weak self] in
             self?.syncCaptureAnnotations()
@@ -406,6 +413,12 @@ final class RecorderModel: ObservableObject {
         return Browsers.displayName(for: id)
     }
 
+    var activeBrowserIcon: NSImage? {
+        guard let id = tabSession?.bundleID else { return nil }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.icon
+            ?? apps.first { $0.bundleID == id }?.icon
+    }
+
     /// Sedang merekam video di Online -> tampilkan PiP.
     var showsPreview: Bool {
         (phase == .recording || phase == .saving) && activeMode == .tab && !activeAudioOnly
@@ -447,6 +460,7 @@ final class RecorderModel: ObservableObject {
         case .destroy:
             bridge.sendAnnotation(["cmd": "destroy"], requestID: session.requestID)
         }
+        syncTabControlState()
     }
 
     var activeLabel: (title: String, icon: String) {
@@ -456,10 +470,12 @@ final class RecorderModel: ObservableObject {
 
     var collapsedSize: CGSize {
         if hasNotch {
-            let wings: CGFloat = phase == .idle ? 0 : (showsPreview ? 220 : 184)
+            let wings: CGFloat = phase == .idle ? 0
+                : (phase == .waiting ? 84 : (showsPreview ? 220 : 184))
             return CGSize(width: notchSize.width + wings, height: notchSize.height)
         }
         if phase == .idle { return CGSize(width: 112, height: 18) }
+        if phase == .waiting { return CGSize(width: 84, height: 24) }
         return CGSize(width: showsPreview ? 240 : 196, height: 24)
     }
 
@@ -553,6 +569,7 @@ final class RecorderModel: ObservableObject {
             pausedTotal += Date().timeIntervalSince(began)
             pauseBegan = nil
         }
+        syncTabControlState()
     }
 
     /// Detik rekaman saat ini (tanpa bagian yang dijeda).
@@ -568,11 +585,13 @@ final class RecorderModel: ObservableObject {
         let marker = Marker(time: recordingTime, label: label)
         markers.append(marker)
         markFlash = marker
+        syncTabControlState()
         markFlashTask?.cancel()
         markFlashTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_600_000_000)
             guard !Task.isCancelled else { return }
             self?.markFlash = nil
+            self?.syncTabControlState()
         }
     }
 
@@ -632,6 +651,7 @@ final class RecorderModel: ObservableObject {
                     self.mutedSpeech = false
                     self.activeUsesMic = true
                     MuteSound.play(muted: false)
+                    self.syncTabControlState()
                     await startTabMic(requestID: session.requestID)
                 } else {
                     await startLateMic()
@@ -644,6 +664,7 @@ final class RecorderModel: ObservableObject {
         lateMicEngine?.setMuted(isMuted)
         MuteSound.play(muted: isMuted)
         if !isMuted { mutedSpeech = false }
+        syncTabControlState()
     }
 
     /// Menyalakan mic di tengah rekaman layar/jendela/app yang awalnya dimulai tanpa mic.
@@ -705,25 +726,38 @@ final class RecorderModel: ObservableObject {
             }
         }
 
-        let delay = countdownDelay.rawValue
+        // Tab browser: konfirmasi di ekstensi dulu, baru hitung mundur di notch.
+        let isBrowserTab: Bool
+        if mode == .tab, case .tab = selectedSource {
+            isBrowserTab = true
+        } else {
+            isBrowserTab = false
+        }
+
+        let delay = isBrowserTab ? 0 : countdownDelay.rawValue
         if delay > 0 {
-            countdownTask?.cancel()
-            countdownRemaining = delay
-            withAnimation(Motion.spring) { phase = .countdown }
-            countdownTask = Task { [weak self] in
-                for step in stride(from: delay, through: 1, by: -1) {
-                    guard !Task.isCancelled, let self, self.phase == .countdown else { return }
-                    self.countdownRemaining = step
-                    try? await Task.sleep(nanoseconds: 1_000_000_000)
-                }
-                guard !Task.isCancelled, let self, self.phase == .countdown else { return }
-                self.countdownTask = nil
-                self.countdownRemaining = 0
-                self.beginRecording()
+            startCountdown(seconds: delay) { [weak self] in
+                self?.beginRecording()
             }
             return
         }
         beginRecording()
+    }
+
+    func startCountdown(seconds delay: Int, onFinish: @escaping @MainActor () -> Void) {
+        countdownTask?.cancel()
+        countdownRemaining = delay
+        withAnimation(Motion.spring) { phase = .countdown }
+        countdownTask = Task { [weak self] in
+            for step in stride(from: delay, through: 1, by: -1) {
+                guard !Task.isCancelled, let self, self.phase == .countdown else { return }
+                self.countdownRemaining = step
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            guard !Task.isCancelled, let self, self.phase == .countdown else { return }
+            self.countdownTask = nil
+            onFinish()
+        }
     }
 
     private func beginRecording() {
@@ -779,6 +813,10 @@ final class RecorderModel: ObservableObject {
                     }
                     follow = capture.followed
                     activeSource = selected
+                    if let pid = capture.followed?.pid,
+                       let running = NSRunningApplication(processIdentifier: pid), running.isHidden {
+                        running.unhide()
+                    }
                     activeAnnotationTarget = onlyAudio ? .none : capture.annotationTarget
                     activeAnnotationDisplayID = onlyAudio ? nil : capture.displayID
                     annotation.isTabMode = false
@@ -819,6 +857,7 @@ final class RecorderModel: ObservableObject {
                 }
 
                 engine.setMuted(isMuted)
+                engine.setPreviewHighRate(expanded)
                 preview = nil
                 if mode != .tab { activeAudioOnly = false }
                 try await engine.start(source: source, outputURL: output)
@@ -826,7 +865,11 @@ final class RecorderModel: ObservableObject {
                 activeMode = mode
                 beginRecordingClock()
                 if let follow { startWindowFollower(pid: follow.pid, windowID: follow.windowID) }
+                if mode == .tab && !activeAudioOnly { scheduleVideoFrameCheck() }
             } catch {
+                activeSource = nil
+                activeAnnotationTarget = .none
+                activeAnnotationDisplayID = nil
                 phase = .idle
                 message = L10n.startRecordingFailed(error.localizedDescription, isVoiceMemo: mode == .voiceMemo)
             }
@@ -834,6 +877,7 @@ final class RecorderModel: ObservableObject {
     }
 
     func beginRecordingClock() {
+        countdownRemaining = 0
         markers = []
         markFlash = nil
         mutedSpeech = false
@@ -860,6 +904,11 @@ final class RecorderModel: ObservableObject {
             countdownTask?.cancel()
             countdownTask = nil
             countdownRemaining = 0
+            if let session = tabSession {
+                bridge.cancel(requestID: session.requestID)
+                endTabSession(message: L10n.countdownCancelledMessage)
+                return
+            }
             message = L10n.countdownCancelledMessage
             withAnimation(Motion.spring) { phase = .idle }
             flushStopCompletions()
@@ -976,10 +1025,31 @@ final class RecorderModel: ObservableObject {
         countdownTask = nil
         tabTimeout?.cancel()
         tabTimeout = nil
+        videoStallTask?.cancel()
+        videoStallTask = nil
         timer?.invalidate()
         timer = nil
         windowFollower?.cancel()
         windowFollower = nil
+    }
+
+    /// Bila sumber aplikasi/jendela tidak mengirim frame video sama sekali (umumnya karena jendela
+    /// ter-minimize di Dock atau app di-hide dengan ⌘H), bangunkan sumber lalu beri peringatan bila masih kosong.
+    private func scheduleVideoFrameCheck() {
+        videoStallTask?.cancel()
+        guard let source = activeSource else { return }
+        switch source {
+        case .app, .window: break
+        case .display, .tab: return
+        }
+        videoStallTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard let self, !Task.isCancelled, self.phase == .recording, self.preview == nil else { return }
+            self.focusRecordingSource()
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled, self.phase == .recording, self.preview == nil else { return }
+            self.message = L10n.windowMinimizedWarning
+        }
     }
 
     func report(_ files: [URL], note: String? = nil) {

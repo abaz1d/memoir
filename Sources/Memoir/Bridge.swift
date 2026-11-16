@@ -6,7 +6,7 @@ import Darwin
 final class Bridge: @unchecked Sendable {
     struct Status {
         let requestID: String
-        let state: String          // confirm | recording | cancelled | error
+        let state: String          // confirm | confirmed | recording | cancelled | error
         let message: String?
     }
 
@@ -21,6 +21,8 @@ final class Bridge: @unchecked Sendable {
     var onLevel: ((String, Float) -> Void)?
     /// requestID, supported, jumlah coretan di tab (opsional), keluar mode gambar via Esc.
     var onAnnotateState: ((String, Bool, Int?, Bool) -> Void)?
+    /// requestID, aksi kontrol dari popup ekstensi.
+    var onControl: ((String, [String: Any]) -> Void)?
     /// Dipanggil setelah manifest native host selesai didaftarkan di latar belakang.
     var onManifestsUpdated: (() -> Void)?
 
@@ -260,7 +262,7 @@ final class Bridge: @unchecked Sendable {
 
         case "status":
             guard let requestID = msg["requestId"] as? String, let state = msg["state"] as? String else { return }
-            if state == "recording", let mime = msg["mime"] as? String {
+            if (state == "recording" || state == "confirmed"), let mime = msg["mime"] as? String {
                 locked {
                     if capture?.requestID == requestID {
                         capture?.ext = mime.hasPrefix("video/mp4") ? "mp4"
@@ -314,6 +316,10 @@ final class Bridge: @unchecked Sendable {
             let escape = msg["escape"] as? Bool ?? false
             onAnnotateState?(requestID, supported, count, escape)
 
+        case "control":
+            guard let requestID = msg["requestId"] as? String else { return }
+            onControl?(requestID, msg)
+
         default:
             break
         }
@@ -336,7 +342,7 @@ final class Bridge: @unchecked Sendable {
 
     /// Minta browser merekam tab. Rekaman ditulis ke `fileURL`. false = browser tidak tersambung.
     func requestCapture(bundleID: String, tabID: Int, requestID: String, fileURL: URL,
-                        audioOnly: Bool = false, maxHeight: Int = 1080) -> Bool {
+                        audioOnly: Bool = false, maxHeight: Int = 1080, deferStart: Bool = false) -> Bool {
         let conn: Connection? = locked {
             // Kirim ke profil yang memiliki tab itu.
             let candidates = connections.values.filter { $0.bundleID == bundleID }
@@ -351,8 +357,13 @@ final class Bridge: @unchecked Sendable {
         }
         guard let conn else { return false }
         send(conn, ["type": "capture", "tabId": tabID, "requestId": requestID,
-                    "audioOnly": audioOnly, "maxHeight": maxHeight])
+                    "audioOnly": audioOnly, "maxHeight": maxHeight, "deferStart": deferStart])
         return true
+    }
+
+    /// Mulai merekam tab yang sudah dikonfirmasi setelah hitung mundur di notch selesai.
+    func beginTabRecording(requestID: String) {
+        command("begin", requestID: requestID)
     }
 
     func stop(requestID: String) {
@@ -372,13 +383,22 @@ final class Bridge: @unchecked Sendable {
     }
 
     func sendAnnotation(_ fields: [String: Any], requestID: String) {
+        sendCaptureMessage(type: "annotate", fields: fields, requestID: requestID)
+    }
+
+    /// Kirim status tombol aksi rekaman terbaru ke ekstensi agar tampilan popup selalu sinkron.
+    func sendControlState(_ fields: [String: Any], requestID: String) {
+        sendCaptureMessage(type: "controlState", fields: fields, requestID: requestID)
+    }
+
+    private func sendCaptureMessage(type: String, fields: [String: Any], requestID: String) {
         let conn: Connection? = locked {
             guard let c = capture, c.requestID == requestID else { return nil }
             return connections[c.fd]
         }
         guard let conn else { return }
         var payload = fields
-        payload["type"] = "annotate"
+        payload["type"] = type
         payload["requestId"] = requestID
         send(conn, payload)
     }

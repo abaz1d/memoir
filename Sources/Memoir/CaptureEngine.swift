@@ -47,11 +47,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     var onInterrupted: (() -> Void)?
     /// Level suara 0...1 (puncak semua sumber), dikirim ±30x per detik. Dipanggil dari antrean capture.
     var onLevel: ((Float) -> Void)?
-    /// Gambar kecil dari video yang sedang direkam (±4x per detik), untuk PiP. Dari antrean capture.
+    /// Gambar kecil dari video yang sedang direkam (±7 fps saat tutup, ±15 fps saat terbuka), untuk PiP.
     var onPreview: ((CGImage) -> Void)?
     /// true = Anda terdeteksi bicara (>1 detik) padahal mic sedang mute; false = sudah berhenti / unmute.
     var onMutedSpeech: ((Bool) -> Void)?
     private var previewAt: CFAbsoluteTime = 0
+    private var previewInterval: CFAbsoluteTime = 0.14
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
     private var annotationSnapshot = AnnotationSnapshot.empty
     private var pixelBufferPool: CVPixelBufferPool?
@@ -60,6 +61,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     func setMuted(_ value: Bool) {
         lock.lock(); muted = value; lock.unlock()
+    }
+
+    func setPreviewHighRate(_ high: Bool) {
+        lock.lock(); previewInterval = high ? 0.066 : 0.14; lock.unlock()
     }
 
     func setAnnotations(_ snapshot: AnnotationSnapshot) {
@@ -83,6 +88,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         stopping = false
         pauses.reset()
         audioMeter.reset()
+        previewAt = 0
         pixelBufferPool = nil
         poolSize = (0, 0)
         cachedWindowFrame = nil
@@ -257,8 +263,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     private func reportPreview(_ buffer: CMSampleBuffer) {
         guard let onPreview, let pixels = CMSampleBufferGetImageBuffer(buffer) else { return }
+        lock.lock()
+        let interval = previewInterval
+        lock.unlock()
         let now = CFAbsoluteTimeGetCurrent()
-        guard now - previewAt >= 0.33 else { return }   // ±3 gambar per detik cukup untuk PiP
+        guard now - previewAt >= interval else { return }
         previewAt = now
         var image = CIImage(cvPixelBuffer: pixels)
         let scale = min(1, 560 / max(image.extent.width, 1))   // seukuran lebar preview expand (~514pt), tetap ringan

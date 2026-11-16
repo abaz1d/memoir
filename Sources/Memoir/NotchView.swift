@@ -160,10 +160,23 @@ struct NotchView: View {
                 Text(L10n.mutedSpeechCollapsed)
                     .foregroundColor(.white)
                     .modifier(Pulse(active: true))
+            } else if model.phase == .waiting {
+                Group {
+                    if let icon = model.activeBrowserIcon {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .interpolation(.high)
+                    } else {
+                        Image(systemName: "globe")
+                            .font(.system(size: 12))
+                            .foregroundColor(.white.opacity(0.85))
+                    }
+                }
+                .frame(width: 16, height: 16)
+                .accessibilityLabel(L10n.checkBrowser(model.activeBrowserName))
             } else {
                 Text(model.phase == .saving ? L10n.savingShort
                      : model.phase == .countdown ? L10n.countdownShort(model.countdownRemaining)
-                     : model.phase == .waiting ? L10n.checkBrowser(model.activeBrowserName)
                      : model.elapsedText)
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -336,10 +349,9 @@ struct NotchView: View {
                 waitingStep(1) {
                     HStack(spacing: 5) {
                         Text(L10n.clickIconPrefix)
-                        ZStack(alignment: .topTrailing) {
-                            Circle().fill(Color.red).frame(width: 12, height: 12)
-                            Circle().fill(Color.orange).frame(width: 7, height: 7).offset(x: 3, y: -3)
-                        }
+                        Image(systemName: "puzzlepiece.extension")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.white.opacity(0.9))
                         Text(L10n.memoirInToolbar(browser))
                     }
                 }

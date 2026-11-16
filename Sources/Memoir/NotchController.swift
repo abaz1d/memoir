@@ -36,6 +36,7 @@ final class NotchController {
     private let panelSize = CGSize(width: 760, height: 800)
     private let flash = ScreenFlash()
     private var flashSub: AnyCancellable?
+    private var phaseSub: AnyCancellable?
     private let annotationController: AnnotationController
 
     init(model: RecorderModel) {
@@ -66,6 +67,21 @@ final class NotchController {
             .sink { [weak self] mark in
                 guard mark != nil else { return }
                 Task { @MainActor in self?.flashScreen() }
+            }
+
+        // Saat menunggu konfirmasi browser atau hitung mundur berjalan, notch tetap terbuka;
+        // setelah selesai baru menutup bila kursor tidak di sana.
+        phaseSub = model.$phase
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if self.model.phase == .waiting || self.model.phase == .countdown {
+                        if !self.model.expanded { self.setExpanded(true) }
+                    } else {
+                        self.tick()
+                    }
+                }
             }
 
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
@@ -205,6 +221,7 @@ final class NotchController {
 
     private var shouldKeepOpen: Bool {
         if model.isPinned { return true }
+        if model.phase == .waiting || model.phase == .countdown { return true }
         if NSEvent.pressedMouseButtons != 0 { return true }
         if panel.firstResponder is NSTextView { return true }
         if model.showingLibrary && model.detailPlaying { return true }

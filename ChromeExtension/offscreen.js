@@ -12,10 +12,10 @@ const VIDEO_MIMES = [
 ];
 const AUDIO_MIMES = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
 
-// Preview untuk PiP di notch: seukuran lebar panel (~514pt), cukup tajam namun tetap ringan di 2 fps.
-const PREVIEW_WIDTH = 560;
-const PREVIEW_QUALITY = 0.68;
-const PREVIEW_INTERVAL_MS = 500;
+// Preview untuk PiP di notch: seukuran lebar panel (~514pt), tetap ringan di ~10 fps.
+const PREVIEW_WIDTH = 480;
+const PREVIEW_QUALITY = 0.62;
+const PREVIEW_INTERVAL_MS = 100;
 const LEVEL_INTERVAL_MS = 120;
 
 /** Resolusi rekaman (tinggi maksimum) -> lebar maksimum & bitrate. */
@@ -32,16 +32,27 @@ let previewTimer = null;
 let previewVideo = null;
 let levelTimer = null;
 let levelTick = null; // fungsi pengukur level, dipakai lagi saat lanjut dari jeda
+let armed = null;     // { requestId, audioOnly, source, mime } saat menunggu countdown di notch
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.target !== 'offscreen') return;
   if (msg.type === 'start') {
-    start(msg.streamId, msg.requestId, !!msg.audioOnly, msg.maxHeight).then(
+    start(msg.streamId, msg.requestId, !!msg.audioOnly, msg.maxHeight, !!msg.deferStart).then(
       (mime) => sendResponse({ ok: true, mime }),
       (e) => sendResponse({ ok: false, error: e?.message || String(e) }),
     );
     return true; // jawaban async
   }
+  if (msg.type === 'begin') {
+    try {
+      const mime = begin(msg.requestId);
+      sendResponse({ ok: true, mime });
+    } catch (e) {
+      sendResponse({ ok: false, error: e?.message || String(e) });
+    }
+    return;
+  }
+  if (msg.type === 'abort') abort();
   if (msg.type === 'stop') stop();
   // Jeda dari notch Memoir: bagian yang dijeda tidak masuk ke rekaman.
   // Saat dijeda, level suara tidak dikirim (gelombang di notch juga diam).
@@ -55,7 +66,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 });
 
-async function start(streamId, requestId, audioOnly, maxHeight) {
+async function start(streamId, requestId, audioOnly, maxHeight, deferStart) {
   if (recorder) throw new Error(/^id\b/i.test(navigator.language || '') ? 'Masih ada rekaman yang berjalan.' : 'A recording is already in progress.');
 
   const constraints = {
@@ -80,7 +91,6 @@ async function start(streamId, requestId, audioOnly, maxHeight) {
   audioCtx = new AudioContext();
   const source = audioCtx.createMediaStreamSource(stream);
   source.connect(audioCtx.destination);
-  startLevel(source, requestId);
 
   const mimeType = (audioOnly ? AUDIO_MIMES : VIDEO_MIMES).find((t) => MediaRecorder.isTypeSupported(t));
   const rec = new MediaRecorder(stream, {
@@ -111,13 +121,48 @@ async function start(streamId, requestId, audioOnly, maxHeight) {
       .catch((err) => console.error('[Memoir] done', err));
   };
 
-  // Tab ditutup -> stream berakhir -> rekaman disimpan.
-  stream.getTracks().forEach((t) => t.addEventListener('ended', stop));
+  // Tab ditutup -> stream berakhir -> rekaman disimpan (atau dibatalkan bila masih hitung mundur).
+  stream.getTracks().forEach((t) => t.addEventListener('ended', () => {
+    if (recorder && recorder.state !== 'inactive') {
+      stop();
+    } else if (armed?.requestId === requestId) {
+      abort();
+      chrome.runtime.sendMessage({ target: 'background', type: 'aborted', requestId }).catch(() => {});
+    }
+  }));
 
   recorder = rec;
+  if (deferStart) {
+    armed = { requestId, audioOnly, source, mime };
+    return mime;
+  }
+
+  startLevel(source, requestId);
   rec.start(1000);
   if (!audioOnly) startPreview(requestId);
   return mime;
+}
+
+function begin(requestId) {
+  if (!recorder || !armed || armed.requestId !== requestId || recorder.state !== 'inactive') {
+    throw new Error(/^id\b/i.test(navigator.language || '') ? 'Sesi rekaman belum siap.' : 'Recording session is not ready.');
+  }
+  const { audioOnly, source, mime } = armed;
+  armed = null;
+  startLevel(source, requestId);
+  recorder.start(1000);
+  if (!audioOnly) startPreview(requestId);
+  return mime;
+}
+
+function abort() {
+  armed = null;
+  if (recorder) {
+    recorder.ondataavailable = null;
+    recorder.onstop = null;
+    if (recorder.state !== 'inactive') recorder.stop();
+  }
+  cleanup();
 }
 
 /** Level suara tab (0...1, skala dB) untuk gelombang di notch Memoir. */
@@ -158,11 +203,15 @@ function startPreview(requestId) {
   const ctx = canvas.getContext('2d');
 
   previewTimer = setInterval(() => {
+    if (recorder?.state === 'paused') return;
     const v = previewVideo;
     if (!v || !v.videoWidth) return;
-    canvas.width = PREVIEW_WIDTH;
-    canvas.height = Math.round((PREVIEW_WIDTH * v.videoHeight) / v.videoWidth);
-    ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+    const h = Math.round((PREVIEW_WIDTH * v.videoHeight) / v.videoWidth);
+    if (canvas.width !== PREVIEW_WIDTH || canvas.height !== h) {
+      canvas.width = PREVIEW_WIDTH;
+      canvas.height = h;
+    }
+    ctx.drawImage(v, 0, 0, PREVIEW_WIDTH, h);
     const url = canvas.toDataURL('image/jpeg', PREVIEW_QUALITY);
     chrome.runtime
       .sendMessage({ target: 'background', type: 'preview', requestId, data: url.slice(url.lastIndexOf(',') + 1) })

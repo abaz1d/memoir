@@ -19,6 +19,9 @@ body {
   font: 13px/1.45 -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
   -webkit-font-smoothing: antialiased;
 }
+body.recording {
+  width: 392px;
+}
 .wrap {
   padding: 14px;
   animation: in 0.18s ease-out;
@@ -76,6 +79,10 @@ body {
 .pill.rec {
   color: var(--red);
   background: rgba(229, 72, 63, 0.16);
+}
+.pill.paused {
+  color: #f5f5f7;
+  background: rgba(255, 255, 255, 0.12);
 }
 .pill.rec i {
   animation: pulse 1.2s ease-in-out infinite;
@@ -196,6 +203,208 @@ button.blue:hover {
   background: #2a95ff;
 }
 button:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: default;
+}
+
+/* Kontrol rekaman bergaya notch */
+.rec-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.icon-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.icon-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.icon-btn.on {
+  background: rgba(255, 255, 255, 0.9);
+  color: #000;
+}
+.icon-btn.on:hover {
+  background: #fff;
+}
+.split-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: stretch;
+  height: 36px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.split-btn button {
+  flex: none;
+  height: 36px;
+  border-radius: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.split-pause {
+  width: 42px;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+.split-pause:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+.split-pause.on {
+  background: rgba(255, 255, 255, 0.92);
+  color: #000;
+}
+.split-pause.on:hover {
+  background: #fff;
+}
+.split-stop {
+  padding: 0 14px;
+  background: var(--red);
+  color: #fff;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.split-stop:hover {
+  background: #f05a51;
+}
+
+/* Konfirmasi buang rekaman */
+.discard-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin-top: 14px;
+  padding: 0 8px 0 10px;
+  border-radius: 10px;
+  background: rgba(229, 72, 63, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.discard-row .discard-ico {
+  color: var(--red);
+  display: inline-flex;
+  flex: none;
+}
+.discard-row .discard-msg {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.discard-row .discard-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.discard-row button {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 11px;
+}
+.discard-row button.danger {
+  background: var(--red);
+}
+.discard-row button.danger:hover {
+  background: #f05a51;
+}
+
+/* Tray alat corat-coret */
+.annotate-tray {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line);
+}
+.tray-btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.88);
+}
+.tray-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.tray-btn.on {
+  background: rgba(255, 255, 255, 0.92);
+  color: #000;
+}
+.tray-btn.on:hover {
+  background: #fff;
+}
+.tray-div {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 2px;
+  flex: none;
+}
+.swatch {
+  flex: none;
+  width: 22px;
+  height: 26px;
+  padding: 0;
+  background: transparent;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.swatch:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.swatch span {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  display: block;
+}
+.swatch.on span {
+  box-shadow: 0 0 0 2px #fff;
+}
+.tray-spacer {
+  margin-left: auto;
+}
+.tray-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.8);
+}
+.tray-close:hover {
+  background: rgba(255, 255, 255, 0.24);
 }
