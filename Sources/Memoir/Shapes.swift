@@ -165,7 +165,8 @@ enum Motion {
     }
 }
 
-/// Latar belakang notch pure hitam (#000) dengan shadow luar gradient 4-warna khas Gemini yang dinamis ala Siri.
+/// Latar belakang notch pure hitam (#000) dengan shadow luar gradasi khas Gemini:
+/// ledakan 4 warna Google saat dibuka (~1,5 detik), lalu mengendap menjadi pendar fluida biru-ungu-koral-cyan.
 struct NotchAuraBackground: View {
     var width: CGFloat
     var height: CGFloat
@@ -175,32 +176,43 @@ struct NotchAuraBackground: View {
     var active: Bool
     var markFlash: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var openedAt: TimeInterval = 0
 
     private static let geminiBlue = Color(red: 0x42 / 255.0, green: 0x85 / 255.0, blue: 0xF4 / 255.0)
     private static let geminiViolet = Color(red: 0x9B / 255.0, green: 0x72 / 255.0, blue: 0xCB / 255.0)
+    private static let geminiCoral = Color(red: 0xD9 / 255.0, green: 0x65 / 255.0, blue: 0x70 / 255.0)
     private static let geminiRed = Color(red: 0xEA / 255.0, green: 0x43 / 255.0, blue: 0x35 / 255.0)
     private static let geminiYellow = Color(red: 0xFB / 255.0, green: 0xBC / 255.0, blue: 0x04 / 255.0)
     private static let geminiGreen = Color(red: 0x34 / 255.0, green: 0xA8 / 255.0, blue: 0x53 / 255.0)
     private static let geminiCyan = Color(red: 0x24 / 255.0, green: 0xC1 / 255.0, blue: 0xE0 / 255.0)
 
+    /// Palet 4-warna khas Google saat kemunculan awal (& kilatan penanda momen).
     static let outerGradient = Gradient(stops: [
         .init(color: geminiBlue, location: 0.00),
-        .init(color: geminiViolet, location: 0.133),
-        .init(color: geminiRed, location: 0.283),
-        .init(color: geminiYellow, location: 0.461),
-        .init(color: geminiGreen, location: 0.644),
-        .init(color: geminiCyan, location: 0.822),
+        .init(color: geminiViolet, location: 0.15),
+        .init(color: geminiRed, location: 0.30),
+        .init(color: geminiYellow, location: 0.48),
+        .init(color: geminiGreen, location: 0.66),
+        .init(color: geminiCyan, location: 0.84),
         .init(color: geminiBlue, location: 1.00)
     ])
 
-    private static let innerGradient = Gradient(stops: [
+    /// Palet fluida Gemini setelah mengendap: biru, ungu, koral (#D96570), dan cyan.
+    private static let settledOuterGradient = Gradient(stops: [
         .init(color: geminiBlue, location: 0.00),
-        .init(color: geminiCyan, location: 0.172),
-        .init(color: geminiGreen, location: 0.356),
-        .init(color: geminiYellow, location: 0.544),
-        .init(color: geminiRed, location: 0.722),
-        .init(color: geminiViolet, location: 0.867),
+        .init(color: geminiViolet, location: 0.22),
+        .init(color: geminiCoral, location: 0.42),
+        .init(color: geminiViolet, location: 0.60),
+        .init(color: geminiCyan, location: 0.80),
         .init(color: geminiBlue, location: 1.00)
+    ])
+
+    private static let settledInnerGradient = Gradient(stops: [
+        .init(color: geminiCyan, location: 0.00),
+        .init(color: geminiBlue, location: 0.26),
+        .init(color: geminiViolet, location: 0.54),
+        .init(color: geminiCoral, location: 0.76),
+        .init(color: geminiCyan, location: 1.00)
     ])
 
     var body: some View {
@@ -214,34 +226,56 @@ struct NotchAuraBackground: View {
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active || reduceMotion)) { ctx in
                 // Normalisasi fase ke [0, 2π) agar shader Metal tidak kehilangan presisi Float32.
                 let now = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
-                let spinOuter = Self.cycleAngle(now, period: 6.5)
-                let spinInner = 2.0 * .pi - Self.cycleAngle(now, period: 8.5)
+                let sinceOpen = active ? max(now - openedAt, 0) : 99
+                // Awal dibuka: sapuan 4 warna cepat, lalu luruh halus dalam 1,5 detik ke palet fluida Gemini.
+                let launchBlend = (active && !reduceMotion && sinceOpen < 1.5)
+                    ? max(0, 1 - sinceOpen / 1.5) : 0
 
-                // Denyut intensitas dinamis (dua gelombang tak sefasa) agar pendarnya naik-turun lembut seperti versi HTML.
-                let waveOuter = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 3.8)))
-                let waveInner = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 6.2) + 1.4))
+                let spinOuter = Self.cycleAngle(now, period: 3.4)
+                let spinInner = 2.0 * .pi - Self.cycleAngle(now, period: 4.6)
+
+                // Pusat gradasi ikut mengorbit pelan (Lissajous) agar pendarnya mengalir organik di tiap sisi panel.
+                let cxOuter = reduceMotion ? 0.5 : 0.5 + 0.16 * sin(Self.cycleAngle(now, period: 5.2))
+                let cyOuter = reduceMotion ? 0.48 : 0.48 + 0.12 * cos(Self.cycleAngle(now, period: 4.1))
+                let cxInner = reduceMotion ? 0.5 : 0.5 + 0.14 * cos(Self.cycleAngle(now, period: 4.7))
+                let cyInner = reduceMotion ? 0.50 : 0.50 + 0.12 * sin(Self.cycleAngle(now, period: 6.3))
+
+                let waveOuter = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 3.2)))
+                let waveInner = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 4.8) + 1.4))
                 let boost = markFlash ? 0.18 : 0.0
-                let outerOpacity = min(0.54 + 0.24 * waveOuter + boost, 1.0)
-                let innerOpacity = min(0.44 + 0.24 * waveInner + boost, 1.0)
+                let outerOpacity = min(0.56 + 0.26 * waveOuter + boost, 1.0)
+                let innerOpacity = min(0.46 + 0.24 * waveInner + boost, 1.0)
 
-                // Render aura di resolusi 0.25x dalam buffer Metal tersendiri lalu upscale 4x (blur tetap halus, ~1000x lebih ringan di GPU).
+                // Render aura di resolusi 0.25x dalam buffer Metal tersendiri lalu upscale 4x (blur tetap halus, ringan di GPU).
                 ZStack {
+                    if launchBlend > 0.005 {
+                        smallShape
+                            .fill(AngularGradient(gradient: Self.outerGradient,
+                                                  center: UnitPoint(x: cxOuter, y: cyOuter),
+                                                  angle: .radians(spinOuter * 1.4)))
+                            .scaleEffect(x: 1.036 + 0.016 * launchBlend,
+                                         y: 1.028 + 0.012 * launchBlend,
+                                         anchor: .top)
+                            .blur(radius: 5.8)
+                            .opacity(active ? outerOpacity * launchBlend : 0)
+                    }
+
                     smallShape
-                        .fill(AngularGradient(gradient: Self.outerGradient,
-                                              center: UnitPoint(x: 0.5, y: 0.48),
+                        .fill(AngularGradient(gradient: Self.settledOuterGradient,
+                                              center: UnitPoint(x: cxOuter, y: cyOuter),
                                               angle: .radians(spinOuter)))
                         .scaleEffect(x: 1.032 + 0.014 * waveOuter,
                                      y: 1.024 + 0.010 * waveOuter,
                                      anchor: .top)
                         .blur(radius: 5.5)
-                        .opacity(active ? outerOpacity : 0)
+                        .opacity(active ? outerOpacity * (1 - launchBlend) : 0)
 
                     smallShape
-                        .fill(AngularGradient(gradient: Self.innerGradient,
-                                              center: UnitPoint(x: 0.5, y: 0.48),
+                        .fill(AngularGradient(gradient: Self.settledInnerGradient,
+                                              center: UnitPoint(x: cxInner, y: cyInner),
                                               angle: .radians(spinInner)))
-                        .scaleEffect(x: 1.011 + 0.008 * waveInner,
-                                     y: 1.011 + 0.008 * waveInner,
+                        .scaleEffect(x: 1.012 + 0.009 * waveInner,
+                                     y: 1.012 + 0.009 * waveInner,
                                      anchor: .top)
                         .blur(radius: 2.25)
                         .opacity(active ? innerOpacity : 0)
@@ -272,7 +306,7 @@ struct NotchAuraBackground: View {
             // Umpan balik penanda momen: border gradasi mengikuti sudut rotasi shadow aura agar terasa continuity, tanpa garis di tepi atas kontainer.
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !markFlash || reduceMotion)) { ctx in
                 let now = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
-                let spin = Self.cycleAngle(now, period: 6.5)
+                let spin = Self.cycleAngle(now, period: 3.4)
                 shape
                     .stroke(AngularGradient(gradient: Self.outerGradient,
                                             center: UnitPoint(x: 0.5, y: 0.48),
@@ -295,6 +329,12 @@ struct NotchAuraBackground: View {
         }
         .frame(width: width, height: height, alignment: .top)
         .allowsHitTesting(false)
+        .onAppear {
+            if active { openedAt = Date.timeIntervalSinceReferenceDate }
+        }
+        .onChange(of: active) { _, next in
+            if next { openedAt = Date.timeIntervalSinceReferenceDate }
+        }
     }
 
     static func cycleAngle(_ time: TimeInterval, period: TimeInterval) -> Double {

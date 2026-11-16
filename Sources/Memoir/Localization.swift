@@ -586,10 +586,6 @@ enum L10n {
     static var hotkeyToggleMute: String { tr(id: "Mute / Unmute mic", en: "Mute / Unmute mic") }
     static var hotkeyMark: String { tr(id: "Tandai momen", en: "Mark moment") }
     static var hotkeyToggleAnnotate: String { tr(id: "Corat-coret layar", en: "Screen annotation") }
-    static var settingsFolderSection: String { "Folder" }
-    static var settingsOpenFolder: String {
-        tr(id: "Buka ~/Movies/Memoir", en: "Open ~/Movies/Memoir")
-    }
     static var settingsAppSection: String { tr(id: "Aplikasi", en: "App") }
     static var settingsShowMenuBarIcon: String {
         tr(id: "Ikon di menu bar", en: "Menu bar icon")
@@ -597,6 +593,17 @@ enum L10n {
     static var settingsShowMenuBarIconDetail: String {
         tr(id: "Tampilkan ikon Memoir di menu bar macOS.", en: "Show the Memoir icon in the macOS menu bar.")
     }
+    static var settingsRecordingsFolderTitle: String {
+        tr(id: "Folder rekaman", en: "Recordings folder")
+    }
+    static var settingsRecordingsFolderDetail: String {
+        tr(id: "Semua hasil rekaman disimpan di ~/Movies/Memoir.", en: "All recordings are saved in ~/Movies/Memoir.")
+    }
+    static var settingsOpenButton: String { tr(id: "Buka", en: "Open") }
+    static var settingsQuitDetail: String {
+        tr(id: "Menutup aplikasi Memoir sepenuhnya.", en: "Close Memoir completely.")
+    }
+    static var settingsQuitButton: String { tr(id: "Keluar", en: "Quit") }
     static func footerCredit(_ version: String) -> String {
         tr(id: "Memoir \(version) · dibuat oleh Abdul Aziz",
            en: "Memoir \(version) · created by Abdul Aziz")

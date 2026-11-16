@@ -146,28 +146,28 @@ struct SettingsPanel: View {
                         }
                     }
                     sectionDivider
-                    section(L10n.settingsFolderSection) {
-                        Button { model.openFolder() } label: {
-                            Label(L10n.settingsOpenFolder, systemImage: "folder")
-                                .font(.system(size: 11, weight: .medium))
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(Capsule().fill(Color.white.opacity(0.12)))
-                        }
-                        .buttonStyle(.notch)
-                    }
-                    sectionDivider
                     section(L10n.settingsAppSection) {
                         toggle(L10n.settingsShowMenuBarIcon,
                                detail: L10n.settingsShowMenuBarIconDetail,
                                isOn: $model.showMenuBarIcon)
-                        Button { NSApp.terminate(nil) } label: {
-                            Label(L10n.menuQuit, systemImage: "power")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 10).padding(.vertical, 6)
-                                .background(Capsule().fill(Color.red.opacity(0.24)))
+                        actionRow(L10n.settingsRecordingsFolderTitle,
+                                  detail: L10n.settingsRecordingsFolderDetail,
+                                  buttonTitle: L10n.settingsOpenButton,
+                                  icon: "folder",
+                                  fill: Color.white.opacity(0.14),
+                                  a11yLabel: L10n.menuOpenFolder) {
+                            model.openFolder()
                         }
-                        .buttonStyle(.notch)
+                        .padding(.top, 2)
+                        actionRow(L10n.menuQuit,
+                                  detail: L10n.settingsQuitDetail,
+                                  buttonTitle: L10n.settingsQuitButton,
+                                  icon: "power",
+                                  fill: Color.red,
+                                  sheen: true,
+                                  a11yLabel: L10n.menuQuit) {
+                            NSApp.terminate(nil)
+                        }
                         .padding(.top, 2)
                     }
                     sectionDivider
@@ -221,6 +221,42 @@ struct SettingsPanel: View {
             .font(.system(size: 10))
             .foregroundColor(.white.opacity(0.55))
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func actionRow(
+        _ title: String,
+        detail: String,
+        buttonTitle: String,
+        icon: String,
+        fill: Color,
+        sheen: Bool = false,
+        a11yLabel: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.system(size: 12, weight: .medium))
+                Text(detail)
+                    .font(.system(size: 10))
+                    .foregroundColor(.white.opacity(0.5))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button(action: action) {
+                let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                Label(buttonTitle, systemImage: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(shape.fill(fill))
+                    .overlay(sheen ? shape.fill(Theme.sheen).allowsHitTesting(false) : nil)
+                    .hairline(shape)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.notch)
+            .accessibilityLabel(a11yLabel)
+        }
     }
 }
 
