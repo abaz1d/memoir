@@ -193,11 +193,15 @@ final class MicInputMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
     private var session: AVCaptureSession?
     private var watchdog: DispatchSourceTimer?
     private var activeDeviceID: String?
+    private var usingAudioQueue = false
     private var levelHandler: (@Sendable (Float) -> Void)?
     private var pendingPeak: Float = 0
     private var lastSentAt: CFAbsoluteTime = 0
     private var lastCallbackAt: CFAbsoluteTime = 0
     private var lastRestartAt: CFAbsoluteTime = 0
+    private var lastNonZeroAt: CFAbsoluteTime = 0
+    private var startedAt: CFAbsoluteTime = 0
+    private var triedSessionFallback = false
 
     func start(deviceID: String?, onLevel: @escaping @Sendable (Float) -> Void) {
         sessionQueue.async { [weak self] in
@@ -245,13 +249,25 @@ final class MicInputMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
             self.levelHandler = onLevel
             self.pendingPeak = 0
             self.lastSentAt = 0
-            self.lastCallbackAt = CFAbsoluteTimeGetCurrent()
+            let started = CFAbsoluteTimeGetCurrent()
+            self.lastCallbackAt = started
+            self.lastNonZeroAt = started
+            self.startedAt = started
+            self.triedSessionFallback = false
         }
 
-        if startAudioQueue(uid: targetUID) || startCaptureSession(uid: targetUID) {
+        if startAudioQueue(uid: targetUID) {
+            usingAudioQueue = true
             activeDeviceID = targetUID
             startWatchdog(for: targetUID)
+            NSLog("[Memoir] MicMonitor: AudioQueue aktif untuk %@", targetUID)
+        } else if startCaptureSession(uid: targetUID) {
+            usingAudioQueue = false
+            activeDeviceID = targetUID
+            startWatchdog(for: targetUID)
+            NSLog("[Memoir] MicMonitor: AVCaptureSession aktif untuk %@", targetUID)
         } else {
+            NSLog("[Memoir] MicMonitor: gagal memulai AudioQueue & AVCaptureSession untuk %@", targetUID)
             tearDown()
         }
     }
@@ -276,11 +292,18 @@ final class MicInputMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
             if byteSize >= 4 {
                 let count = byteSize / 4
                 let ptr = buffer.pointee.mAudioData.assumingMemoryBound(to: Float.self)
-                self.emitRawLevel(CaptureAudioMeter.level(ofFloats: ptr, count: count))
+                let level = CaptureAudioMeter.level(ofFloats: ptr, count: count)
+                if level > 0 || ptr[0] != 0 {
+                    self.lastNonZeroAt = CFAbsoluteTimeGetCurrent()
+                }
+                self.emitRawLevel(level)
             }
             _ = AudioQueueEnqueueBuffer(queue, buffer, 0, nil)
         }
-        guard createStatus == noErr, let aq = queueRef else { return false }
+        guard createStatus == noErr, let aq = queueRef else {
+            NSLog("[Memoir] MicMonitor: AudioQueueNewInput gagal status=%d", createStatus)
+            return false
+        }
 
         var cfUID: CFString = uid as CFString
         let uidSize = UInt32(MemoryLayout<CFString>.size)
@@ -288,6 +311,7 @@ final class MicInputMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
             AudioQueueSetProperty(aq, kAudioQueueProperty_CurrentDevice, ptr, uidSize)
         }
         guard deviceStatus == noErr else {
+            NSLog("[Memoir] MicMonitor: SetCurrentDevice gagal status=%d uid=%@", deviceStatus, uid)
             AudioQueueDispose(aq, true)
             return false
         }
@@ -301,7 +325,9 @@ final class MicInputMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
                 return false
             }
         }
-        guard AudioQueueStart(aq, nil) == noErr else {
+        let startStatus = AudioQueueStart(aq, nil)
+        guard startStatus == noErr else {
+            NSLog("[Memoir] MicMonitor: AudioQueueStart gagal status=%d", startStatus)
             AudioQueueDispose(aq, true)
             return false
         }
@@ -357,6 +383,27 @@ final class MicInputMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
             if now - self.lastCallbackAt > 0.15 {
                 self.levelHandler?(0)
             }
+            // Jika AudioQueue hanya mengirim nol murni >1,5 detik sejak mulai, pindah ke AVCaptureSession.
+            if self.usingAudioQueue, !self.triedSessionFallback,
+               now - self.startedAt > 1.5, self.lastNonZeroAt <= self.startedAt {
+                self.triedSessionFallback = true
+                NSLog("[Memoir] MicMonitor: AudioQueue nol murni >1.5s, beralih ke AVCaptureSession (%@)", uid)
+                self.sessionQueue.async { [weak self] in
+                    guard let self, self.activeDeviceID == uid, let handler = self.sampleQueue.sync(execute: { self.levelHandler }) else { return }
+                    self.tearDown()
+                    self.sampleQueue.sync {
+                        self.levelHandler = handler
+                        self.lastCallbackAt = CFAbsoluteTimeGetCurrent()
+                    }
+                    if self.startCaptureSession(uid: uid) {
+                        self.usingAudioQueue = false
+                        self.activeDeviceID = uid
+                        self.startWatchdog(for: uid)
+                        NSLog("[Memoir] MicMonitor: fallback AVCaptureSession aktif untuk %@", uid)
+                    }
+                }
+                return
+            }
             // Bila stream benar-benar macet >2 detik (mis. transisi profil Bluetooth HFP), coba sambung ulang.
             if now - self.lastCallbackAt > 2.0, now - self.lastRestartAt > 3.0 {
                 self.lastRestartAt = now
@@ -396,6 +443,7 @@ final class MicInputMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
             session.stopRunning()
         }
         activeDeviceID = nil
+        usingAudioQueue = false
         sampleQueue.sync {
             levelHandler = nil
             pendingPeak = 0

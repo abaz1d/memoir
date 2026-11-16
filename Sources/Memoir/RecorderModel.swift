@@ -135,6 +135,14 @@ final class RecorderModel: ObservableObject {
     @Published var showMenuBarIcon = Prefs.bool("memoir.menuBarIcon", default: true) {
         didSet { Prefs.set("memoir.menuBarIcon", showMenuBarIcon) }
     }
+    /// Folder kustom penyimpanan hasil rekaman (kosong = default ~/Movies/Memoir).
+    @Published var customRecordingsPath = Prefs.string(recordingsDirKey) ?? "" {
+        didSet {
+            Prefs.set(Self.recordingsDirKey, customRecordingsPath.isEmpty ? nil : customRecordingsPath)
+            reloadLibrary()
+        }
+    }
+    var isChoosingFolder = false
     /// Shortcut yang gagal didaftarkan (sudah dipakai aplikasi lain).
     @Published var failedShortcuts: [HotKeys.Action] = []
 
@@ -206,13 +214,22 @@ final class RecorderModel: ObservableObject {
     /// Aplikasi yang sedang dibuka (menampilkan jendela & tabnya).
     @Published var openedApp: pid_t? {
         didSet {
+            if openedApp != oldValue { openedWindow = nil }
             if openedApp != nil, expanded && phase == .idle && mode == .tab { refreshThumbnails(force: true) }
+        }
+    }
+    /// Jendela browser yang sedang dibuka (menampilkan opsi rekam jendela & daftar tab di dalamnya).
+    @Published var openedWindow: CGWindowID? {
+        didSet {
+            if openedWindow != nil, expanded && phase == .idle && mode == .tab { refreshThumbnails(force: true) }
         }
     }
     /// Thumbnail live per sumber (kunci: `thumbKey`).
     @Published var thumbnails: [String: NSImage] = [:]
     /// Tab per browser (bundle ID), dikirim ekstensi Memoir lewat bridge.
     @Published var browserTabs: [String: [BrowserTab]] = [:]
+    /// Metadata jendela per browser (bundle ID) untuk memetakan tab ke masing-masing jendela macOS.
+    @Published var browserWindows: [String: [BrowserWindow]] = [:]
     /// Status sambungan ke ekstensi, ditampilkan di notch untuk diagnosis.
     @Published var bridgeInfo: [String] = []
     @Published var lastFiles: [URL] = []
@@ -307,8 +324,8 @@ final class RecorderModel: ObservableObject {
 
     init() {
         L10n.language = language
-        bridge.onTabs = { [weak self] bundle, tabs in
-            Task { @MainActor in self?.updateTabs(bundle: bundle, tabs: tabs) }
+        bridge.onTabs = { [weak self] bundle, tabs, windows in
+            Task { @MainActor in self?.updateTabs(bundle: bundle, tabs: tabs, windows: windows) }
         }
         bridge.onStatus = { [weak self] status in
             Task { @MainActor in self?.handleTabStatus(status) }
@@ -557,12 +574,64 @@ final class RecorderModel: ObservableObject {
 
     // MARK: - Folder
 
-    static var recordingsDir: URL {
+    private static let recordingsDirKey = "memoir.recordingsDir"
+
+    static var defaultRecordingsDir: URL {
         let base = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies")
-        let dir = base.appendingPathComponent("Memoir", isDirectory: true)
+        return base.appendingPathComponent("Memoir", isDirectory: true)
+    }
+
+    static var recordingsDir: URL {
+        if let custom = Prefs.string(recordingsDirKey), !custom.isEmpty {
+            let dir = URL(fileURLWithPath: custom, isDirectory: true)
+            if (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil,
+               FileManager.default.isWritableFile(atPath: dir.path) {
+                return dir
+            }
+        }
+        let dir = defaultRecordingsDir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+
+    var isCustomRecordingsDir: Bool { !customRecordingsPath.isEmpty }
+
+    var recordingsDirDisplay: String {
+        let path = (isCustomRecordingsDir ? URL(fileURLWithPath: customRecordingsPath, isDirectory: true) : Self.defaultRecordingsDir)
+            .standardizedFileURL.path
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        if path == home { return "~" }
+        if path.hasPrefix(home + "/") {
+            return "~" + path.dropFirst(home.count)
+        }
+        return path
+    }
+
+    func chooseRecordingsFolder() {
+        guard !isChoosingFolder else { return }
+        isChoosingFolder = true
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = Self.recordingsDir
+        panel.prompt = L10n.settingsChooseFolderPrompt
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 4)
+        NSApp.activate(ignoringOtherApps: true)
+        let response = panel.runModal()
+        isChoosingFolder = false
+        guard response == .OK, let url = panel.url else { return }
+        let chosen = url.standardizedFileURL.path
+        let fallback = Self.defaultRecordingsDir.standardizedFileURL.path
+        customRecordingsPath = chosen == fallback ? "" : chosen
+        lastFiles = []
+    }
+
+    func resetRecordingsFolder() {
+        customRecordingsPath = ""
+        lastFiles = []
     }
 
     // MARK: - Jeda, penanda momen, shortcut
@@ -1108,6 +1177,7 @@ final class RecorderModel: ObservableObject {
             activeSource = nil
             selectedSource = nil
             openedApp = nil
+            openedWindow = nil
             pickerTab = .apps
             phase = .idle
         }

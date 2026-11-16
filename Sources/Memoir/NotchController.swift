@@ -221,6 +221,7 @@ final class NotchController {
 
     private var shouldKeepOpen: Bool {
         if model.isPinned { return true }
+        if model.isChoosingFolder { return true }
         if model.phase == .waiting || model.phase == .countdown { return true }
         if NSEvent.pressedMouseButtons != 0 { return true }
         if panel.firstResponder is NSTextView { return true }

@@ -206,9 +206,21 @@ function scheduleTabs() {
 
 async function sendTabs() {
   if (!port) return;
-  const tabs = await chrome.tabs.query({});
+  const [tabs, wins] = await Promise.all([
+    chrome.tabs.query({}),
+    chrome.windows ? chrome.windows.getAll().catch(() => []) : Promise.resolve([]),
+  ]);
   send({
     type: 'tabs',
+    windows: (wins || []).map((w) => ({
+      id: w.id,
+      left: w.left ?? 0,
+      top: w.top ?? 0,
+      width: w.width ?? 0,
+      height: w.height ?? 0,
+      focused: !!w.focused,
+      incognito: !!w.incognito,
+    })),
     tabs: tabs
       .filter((t) => typeof t.id === 'number' && t.id >= 0)
       .map((t) => ({
@@ -230,6 +242,10 @@ chrome.tabs.onActivated.addListener(scheduleTabs);
 chrome.tabs.onMoved.addListener(scheduleTabs);
 chrome.tabs.onAttached.addListener(scheduleTabs);
 chrome.tabs.onDetached.addListener(scheduleTabs);
+chrome.windows?.onCreated?.addListener(scheduleTabs);
+chrome.windows?.onRemoved?.addListener(scheduleTabs);
+chrome.windows?.onFocusChanged?.addListener(scheduleTabs);
+chrome.windows?.onBoundsChanged?.addListener(scheduleTabs);
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (pending?.tabId === tabId && info.status === 'complete') {
     showHint(tabId);

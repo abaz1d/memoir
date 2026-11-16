@@ -217,6 +217,10 @@ enum Browsers {
 
 /// Pembungkus tipis `UserDefaults.standard` supaya pembacaan & penyimpanan preferensi seragam.
 enum Prefs {
+    static func string(_ key: String) -> String? {
+        UserDefaults.standard.string(forKey: key)
+    }
+
     static func bool(_ key: String, default fallback: Bool = false) -> Bool {
         (UserDefaults.standard.object(forKey: key) as? Bool) ?? fallback
     }

@@ -49,8 +49,14 @@ extension RecorderModel {
                     return a.name.localizedStandardCompare(b.name) == .orderedAscending
                 }
 
-                if let opened = self.openedApp, !self.apps.contains(where: { $0.id == opened }) {
+                if let opened = self.openedApp, let openedApp = self.apps.first(where: { $0.id == opened }) {
+                    if let wid = self.openedWindow,
+                       openedApp.windows.count <= 1 || !openedApp.windows.contains(where: { $0.id == wid }) {
+                        self.openedWindow = nil
+                    }
+                } else {
                     self.openedApp = nil
+                    self.openedWindow = nil
                 }
                 self.pruneThumbnails()
                 self.refreshThumbnails(force: promptIfNeeded)
@@ -102,6 +108,100 @@ extension RecorderModel {
 
     var openedAppItem: AppItem? {
         openedApp.flatMap { pid in apps.first { $0.id == pid } }
+    }
+
+    func openedWindowItem(in app: AppItem) -> WindowItem? {
+        guard app.windows.count > 1, let wid = openedWindow else { return nil }
+        return app.windows.first { $0.id == wid }
+    }
+
+    struct AppTabPartitions {
+        let key: String
+        let byWindowID: [CGWindowID: [BrowserTab]]
+        let unmatchedTabs: [BrowserTab]
+    }
+
+    /// Petakan tab browser ke masing-masing `WindowItem` di macOS lewat kecocokan frame jendela
+    /// dan judul tab aktif. Jendela dari profil lain (tanpa ekstensi) tidak akan dipasangkan paksa.
+    func tabPartitions(for app: AppItem) -> AppTabPartitions? {
+        guard let source = tabSource(for: app) else { return nil }
+        let winMetas = Dictionary((browserWindows[source.key] ?? []).map { ($0.id, $0) },
+                                  uniquingKeysWith: { first, _ in first })
+
+        var grouped: [(cwinID: Int, tabs: [BrowserTab])] = []
+        var posByCWin: [Int: Int] = [:]
+        for tab in source.tabs {
+            if let idx = posByCWin[tab.windowID] {
+                grouped[idx].tabs.append(tab)
+            } else {
+                posByCWin[tab.windowID] = grouped.count
+                grouped.append((tab.windowID, [tab]))
+            }
+        }
+
+        struct Candidate { let cwinID: Int; let wid: CGWindowID; let score: Int }
+        var candidates: [Candidate] = []
+
+        for group in grouped {
+            let activeTitle = (group.tabs.first(where: \.active)?.title ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let meta = winMetas[group.cwinID]
+
+            for w in app.windows {
+                var score = 0
+                if let meta, meta.width > 0, meta.height > 0 {
+                    let f = meta.frame
+                    let wf = w.window.frame
+                    let dx = abs(f.origin.x - wf.origin.x)
+                    let dy = abs(f.origin.y - wf.origin.y)
+                    let dw = abs(f.width - wf.width)
+                    let dh = abs(f.height - wf.height)
+                    if dx <= 4 && dy <= 4 && dw <= 4 && dh <= 4 {
+                        score += 100
+                    } else if dx <= 16 && dy <= 16 && dw <= 16 && dh <= 16 {
+                        score += 40
+                    }
+                }
+
+                let winTitle = w.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !activeTitle.isEmpty && !winTitle.isEmpty {
+                    if winTitle == activeTitle {
+                        score += 60
+                    } else if winTitle.hasPrefix(activeTitle) || activeTitle.hasPrefix(winTitle) {
+                        score += 40
+                    } else if winTitle.localizedCaseInsensitiveContains(activeTitle)
+                        || activeTitle.localizedCaseInsensitiveContains(winTitle) {
+                        score += 20
+                    }
+                }
+
+                if score > 0 {
+                    candidates.append(Candidate(cwinID: group.cwinID, wid: w.id, score: score))
+                }
+            }
+        }
+
+        candidates.sort { $0.score > $1.score }
+        var usedCWin = Set<Int>()
+        var usedWID = Set<CGWindowID>()
+        var matchedCWinToWID: [Int: CGWindowID] = [:]
+
+        for c in candidates where !usedCWin.contains(c.cwinID) && !usedWID.contains(c.wid) {
+            usedCWin.insert(c.cwinID)
+            usedWID.insert(c.wid)
+            matchedCWinToWID[c.cwinID] = c.wid
+        }
+
+        var byWindowID: [CGWindowID: [BrowserTab]] = [:]
+        var unmatched: [BrowserTab] = []
+        for group in grouped {
+            if let wid = matchedCWinToWID[group.cwinID] {
+                byWindowID[wid] = group.tabs
+            } else {
+                unmatched.append(contentsOf: group.tabs)
+            }
+        }
+        return AppTabPartitions(key: source.key, byWindowID: byWindowID, unmatchedTabs: unmatched)
     }
 
     /// Komponen sistem yang punya jendela tapi bukan sesuatu yang ingin dibagikan.
@@ -247,12 +347,17 @@ extension RecorderModel {
         }
     }
 
-    func updateTabs(bundle: String, tabs: [BrowserTab]?) {
+    func updateTabs(bundle: String, tabs: [BrowserTab]?, windows: [BrowserWindow]? = nil) {
         defer { refreshBridgeInfo() }
         if let tabs {
             browserTabs[bundle] = tabs.sorted { ($0.windowID, $0.index) < ($1.windowID, $1.index) }
         } else {
             browserTabs[bundle] = nil
+        }
+        if let windows {
+            browserWindows[bundle] = windows
+        } else if tabs == nil {
+            browserWindows[bundle] = nil
         }
         if let selected = selectedSource, case .tab = selected, !isAvailable(selected) {
             selectedSource = nil

@@ -23,6 +23,8 @@ extension NotchView {
             Group {
                 if model.pickerTab == .screens {
                     screensGrid.transition(Motion.slide(from: .trailing))
+                } else if let app = model.openedAppItem, let window = model.openedWindowItem(in: app) {
+                    windowDetail(app, window: window).id(window.id).transition(Motion.slide(from: .trailing))
                 } else if let app = model.openedAppItem {
                     appDetail(app).id(app.id).transition(Motion.slide(from: .trailing))
                 } else {
@@ -106,8 +108,8 @@ extension NotchView {
     }
 
     private func appBadge(_ app: AppItem) -> String {
-        if let source = model.tabSource(for: app) { return L10n.tabCountBadge(source.tabs.count) }
         if app.windows.count > 1 { return L10n.windowCountBadge(app.windows.count) }
+        if let source = model.tabSource(for: app) { return L10n.tabCountBadge(source.tabs.count) }
         return L10n.openBadge
     }
 
@@ -121,35 +123,40 @@ extension NotchView {
         }
     }
 
-    // MARK: Isi satu aplikasi: seluruh aplikasi, jendela-jendelanya, dan tab (browser)
+    // MARK: Isi satu aplikasi: jendela dulu; jika > 1 jendela bertab, klik jendela untuk masuk ke daftar tabnya
+
+    private func detailHeader(backTitle: String, icon: AnyView, title: String,
+                              backAction: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Button(action: backAction) {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
+                    Text(backTitle).font(.system(size: 11)).lineLimit(1)
+                }
+                .foregroundColor(.white.opacity(0.7))
+                .padding(.vertical, 4).padding(.horizontal, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.notch)
+            Spacer(minLength: 12)
+            icon.frame(width: 14, height: 14)
+            Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+        }
+        .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
+    }
 
     private func appDetail(_ app: AppItem) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Button { model.openedApp = nil } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
-                        Text(L10n.appsTab).font(.system(size: 11))
-                    }
-                    .foregroundColor(.white.opacity(0.7))
-                    .padding(.vertical, 4).padding(.horizontal, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.notch)
-                Spacer(minLength: 12)
-                appIcon(app).frame(width: 14, height: 14)
-                Text(app.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+        let multiWindow = app.windows.count > 1
+        let partitions = multiWindow ? model.tabPartitions(for: app) : nil
+        let directSource = multiWindow ? nil : model.tabSource(for: app)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            detailHeader(backTitle: L10n.appsTab, icon: appIcon(app), title: app.name) {
+                model.openedApp = nil
             }
-            .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
 
             RoundedScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    if let source = model.tabSource(for: app) {
-                        tabsSection(source.tabs, key: source.key)
-                    } else if Browsers.isChromium(app.bundleID) {
-                        connectBox(app)
-                    }
-
                     sectionLabel(L10n.windowsSectionHeader)
                     LazyVGrid(columns: Self.gridColumns, spacing: 10) {
                         let whole = SourceID.app(app.id)
@@ -158,12 +165,33 @@ extension NotchView {
                             model.selectedSource = whole
                         }
                         ForEach(app.windows) { window in
+                            let winTabs = partitions?.byWindowID[window.id] ?? []
+                            let opens = multiWindow && !winTabs.isEmpty
                             let id = SourceID.window(window.id)
-                            sourceCard(selected: model.selectedSource == id, image: model.thumbnail(id),
-                                       icon: symbol("macwindow"), title: window.title) {
-                                model.selectedSource = id
+                            let selected = model.selectedSource == id || (opens && partitions.map { p in
+                                winTabs.contains { SourceID.tab(bundleID: p.key, tabID: $0.id) == model.selectedSource }
+                            } ?? false)
+                            sourceCard(selected: selected, image: model.thumbnail(id),
+                                       icon: symbol("macwindow"), title: window.title,
+                                       badge: opens ? L10n.tabCountBadge(winTabs.count) : nil) {
+                                if opens { model.openedWindow = window.id } else { model.selectedSource = id }
                             }
                         }
+                    }
+
+                    if let partitions {
+                        if !partitions.unmatchedTabs.isEmpty {
+                            tabsSection(partitions.unmatchedTabs, key: partitions.key)
+                        } else {
+                            Text(L10n.otherProfileHint)
+                                .font(.system(size: 10))
+                                .foregroundColor(.white.opacity(0.55))
+                                .padding(.leading, 4).padding(.top, 2)
+                        }
+                    } else if let directSource {
+                        tabsSection(directSource.tabs, key: directSource.key)
+                    } else if Browsers.isChromium(app.bundleID) {
+                        connectBox(app)
                     }
                 }
                 .padding(.leading, 8).padding(.vertical, 8).padding(.trailing, 4)
@@ -171,7 +199,38 @@ extension NotchView {
         }
     }
 
-    private func tabsSection(_ tabs: [BrowserTab], key: String) -> some View {
+    private func windowDetail(_ app: AppItem, window: WindowItem) -> some View {
+        let partitions = model.tabPartitions(for: app)
+        let windowTabs = partitions?.byWindowID[window.id] ?? []
+
+        return VStack(alignment: .leading, spacing: 0) {
+            detailHeader(backTitle: app.name, icon: appIcon(app), title: window.title) {
+                model.openedWindow = nil
+            }
+
+            RoundedScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionLabel(L10n.singleWindowHeader)
+                    LazyVGrid(columns: Self.gridColumns, spacing: 10) {
+                        let id = SourceID.window(window.id)
+                        sourceCard(selected: model.selectedSource == id, image: model.thumbnail(id),
+                                   icon: symbol("macwindow"), title: L10n.thisWindowTitle) {
+                            model.selectedSource = id
+                        }
+                    }
+
+                    if let partitions, !windowTabs.isEmpty {
+                        tabsSection(windowTabs, key: partitions.key, showProfileHint: false)
+                    } else if Browsers.isChromium(app.bundleID), model.tabSource(for: app) == nil {
+                        connectBox(app)
+                    }
+                }
+                .padding(.leading, 8).padding(.vertical, 8).padding(.trailing, 4)
+            }
+        }
+    }
+
+    private func tabsSection(_ tabs: [BrowserTab], key: String, showProfileHint: Bool = true) -> some View {
         let windowIDs = tabs.map(\.windowID).reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }
         return VStack(alignment: .leading, spacing: 4) {
             sectionLabel(L10n.tabsSectionHeader(tabs.count))
@@ -185,10 +244,12 @@ extension NotchView {
                 }
                 ForEach(inWindow) { tab in tabRow(tab, bundleID: key) }
             }
-            Text(L10n.otherProfileHint)
-                .font(.system(size: 10))
-                .foregroundColor(.white.opacity(0.55))
-                .padding(.leading, 4).padding(.top, 2)
+            if showProfileHint {
+                Text(L10n.otherProfileHint)
+                    .font(.system(size: 10))
+                    .foregroundColor(.white.opacity(0.55))
+                    .padding(.leading, 4).padding(.top, 2)
+            }
         }
     }
 

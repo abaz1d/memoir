@@ -147,6 +147,8 @@ enum L10n {
            en: "Missing tabs from another browser profile? Install the Memoir extension in that profile too.")
     }
     static var windowsSectionHeader: String { tr(id: "Jendela", en: "Windows") }
+    static var singleWindowHeader: String { tr(id: "Jendela", en: "Window") }
+    static var thisWindowTitle: String { tr(id: "Jendela ini", en: "This window") }
     static var activeBadge: String { tr(id: "aktif", en: "active") }
     static func connectPrompt(_ appName: String) -> String {
         tr(id: "Tab \(appName) belum tersambung. Pastikan ekstensi Memoir (folder ChromeExtension) terpasang, lalu klik Hubungkan.",
@@ -337,7 +339,7 @@ enum L10n {
     // MARK: - Daftar Rekaman (Library)
 
     static var openFolderA11y: String { tr(id: "Buka folder rekaman", en: "Open recordings folder") }
-    static var openFolderHelp: String { tr(id: "Buka folder ~/Movies/Memoir", en: "Open ~/Movies/Memoir folder") }
+    static var openFolderHelp: String { tr(id: "Buka folder penyimpanan rekaman", en: "Open recordings folder") }
     static var searchRecordingsPlaceholder: String { tr(id: "Cari rekaman", en: "Search recordings") }
     static var clearSearchRecordingsA11y: String {
         tr(id: "Hapus pencarian rekaman", en: "Clear recordings search")
@@ -594,12 +596,13 @@ enum L10n {
         tr(id: "Tampilkan ikon Memoir di menu bar macOS.", en: "Show the Memoir icon in the macOS menu bar.")
     }
     static var settingsRecordingsFolderTitle: String {
-        tr(id: "Folder rekaman", en: "Recordings folder")
+        tr(id: "Lokasi simpan rekaman", en: "Save recordings to")
     }
-    static var settingsRecordingsFolderDetail: String {
-        tr(id: "Semua hasil rekaman disimpan di ~/Movies/Memoir.", en: "All recordings are saved in ~/Movies/Memoir.")
+    static var settingsChooseFolderButton: String { tr(id: "Ubah…", en: "Change…") }
+    static var settingsChooseFolderPrompt: String { tr(id: "Pilih Folder", en: "Choose Folder") }
+    static var settingsResetFolderHelp: String {
+        tr(id: "Kembalikan ke ~/Movies/Memoir", en: "Reset to ~/Movies/Memoir")
     }
-    static var settingsOpenButton: String { tr(id: "Buka", en: "Open") }
     static var settingsQuitDetail: String {
         tr(id: "Menutup aplikasi Memoir sepenuhnya.", en: "Close Memoir completely.")
     }

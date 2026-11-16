@@ -113,6 +113,7 @@ struct NotchView: View {
         .animation(Motion.spring, value: model.expandedSize.height)
         .animation(Motion.spring, value: model.pickerTab)
         .animation(Motion.spring, value: model.openedApp)
+        .animation(Motion.spring, value: model.openedWindow)
         .animation(Motion.spring, value: model.showsPreview)
         .onChange(of: model.phase) {
             if model.phase != .recording { confirmDiscard = false }
@@ -409,16 +410,18 @@ struct NotchView: View {
                 .labelsHidden()
                 .controlSize(.small)
             Spacer(minLength: 0)
-            // Resolusi file rekaman. Preview di notch tetap versi kecil.
-            if !model.audioOnly {
-                SegmentedPill(options: VideoResolution.allCases,
-                              selection: $model.resolution,
-                              horizontalPadding: 7,
-                              title: \.title)
-                    .help(L10n.resolutionHelp)
-                    .transition(.opacity.combined(with: .move(edge: .trailing)))
-            }
+            // Resolusi file rekaman. Tetap dipertahankan di layout agar tinggi kontainer tidak berubah saat Audio only aktif.
+            SegmentedPill(options: VideoResolution.allCases,
+                          selection: $model.resolution,
+                          horizontalPadding: 7,
+                          title: \.title)
+                .help(L10n.resolutionHelp)
+                .opacity(model.audioOnly ? 0 : 1)
+                .offset(x: model.audioOnly ? 10 : 0)
+                .allowsHitTesting(!model.audioOnly)
+                .accessibilityHidden(model.audioOnly)
         }
+        .animation(.easeOut(duration: 0.18), value: model.audioOnly)
         .animation(.easeOut(duration: 0.18), value: model.resolution)
         .padding(.horizontal, 10).padding(.vertical, 6)
         .surface(9)

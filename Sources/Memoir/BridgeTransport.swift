@@ -1,3 +1,4 @@
+import CoreGraphics
 import Darwin
 import Foundation
 
@@ -34,6 +35,20 @@ struct BrowserTab: Identifiable, Hashable {
         if let host = URL(string: url)?.host, !host.isEmpty { return host }
         return url
     }
+}
+
+/// Metadata jendela browser dari ekstensi Chrome (`chrome.windows.getAll`) untuk mencocokkan
+/// `BrowserTab.windowID` dengan `SCWindow` di macOS secara akurat.
+struct BrowserWindow: Identifiable, Hashable {
+    let id: Int
+    let left: Double
+    let top: Double
+    let width: Double
+    let height: Double
+    let focused: Bool
+    let incognito: Bool
+
+    var frame: CGRect { CGRect(x: left, y: top, width: width, height: height) }
 }
 
 // MARK: - Frame native messaging: panjang UInt32 little-endian + JSON UTF-8

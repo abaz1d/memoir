@@ -438,8 +438,10 @@ private struct MicLevelMeter: View {
         let dbValue = Int((min(max(meter.value, 0), 1) * 50 - 50).rounded())
         let readout = !active ? "" : (meter.value < 0.03 ? silentLabel : "\(dbValue) dB")
         // Dengan "Kurangi gerakan", meter tetap diperbarui (lebih jarang) supaya level tetap terbaca.
-        TimelineView(.animation(minimumInterval: reduceMotion ? 0.2 : 1.0 / 30, paused: !active)) { _ in
+        TimelineView(.animation(minimumInterval: reduceMotion ? 0.2 : 1.0 / 30, paused: !active)) { ctx in
             Canvas { context, size in
+                // Referensi `ctx.date` memaksa SwiftUI Canvas menggambar ulang tiap tick TimelineView.
+                let _ = ctx.date
                 let level = Double(min(max(active ? meter.value : 0, 0), 1))
                 let readoutWidth: CGFloat = 44
                 let barsWidth = max(size.width - readoutWidth - 6, 40)

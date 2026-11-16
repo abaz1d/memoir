@@ -10,8 +10,8 @@ final class Bridge: @unchecked Sendable {
         let message: String?
     }
 
-    /// bundleID browser, daftar tab (nil = browser terputus).
-    var onTabs: ((String, [BrowserTab]?) -> Void)?
+    /// bundleID browser, daftar tab & jendela (nil = browser terputus).
+    var onTabs: ((String, [BrowserTab]?, [BrowserWindow]?) -> Void)?
     var onStatus: ((Status) -> Void)?
     /// requestID, file rekaman (nil bila kosong), ekstensi file, pesan error.
     var onFinished: ((String, URL?, String, String?) -> Void)?
@@ -31,6 +31,8 @@ final class Bridge: @unchecked Sendable {
         var bundleID = ""
         /// Tab dari profil Chrome yang memakai sambungan ini (tiap profil = satu sambungan).
         var tabs: [BrowserTab] = []
+        /// Jendela browser milik sambungan ini.
+        var windows: [BrowserWindow] = []
         let writeLock = NSLock()
         init(fd: Int32) { self.fd = fd }
     }
@@ -224,13 +226,13 @@ final class Bridge: @unchecked Sendable {
         }
         close(conn.fd)
 
-        let (bundle, remaining, lostCapture) = locked { () -> (String, [BrowserTab]?, String?) in
+        let (bundle, remainingTabs, remainingWins, lostCapture) = locked { () -> (String, [BrowserTab]?, [BrowserWindow]?, String?) in
             connections[conn.fd] = nil
             let lost = capture?.fd == conn.fd ? capture?.requestID : nil
-            return (conn.bundleID, mergedTabs(conn.bundleID), lost)
+            return (conn.bundleID, mergedTabs(conn.bundleID), mergedWindows(conn.bundleID), lost)
         }
         if let lostCapture { finishCapture(requestID: lostCapture, error: L10n.bridgeDisconnectedError) }
-        if !bundle.isEmpty { onTabs?(bundle, remaining) }
+        if !bundle.isEmpty { onTabs?(bundle, remainingTabs, remainingWins) }
     }
 
     private func handle(_ type: String, _ msg: [String: Any], _ conn: Connection) {
@@ -253,12 +255,23 @@ final class Bridge: @unchecked Sendable {
                                   audible: t["audible"] as? Bool ?? false,
                                   favIconURL: (t["favIconUrl"] as? String).flatMap { URL(string: $0) })
             }
-            // Gabungkan dengan tab dari profil lain di browser yang sama.
-            let (bundle, merged) = locked { () -> (String, [BrowserTab]?) in
-                conn.tabs = list
-                return (conn.bundleID, mergedTabs(conn.bundleID))
+            let winList = (msg["windows"] as? [[String: Any]] ?? []).compactMap { w -> BrowserWindow? in
+                guard let id = w["id"] as? Int else { return nil }
+                return BrowserWindow(id: id,
+                                     left: (w["left"] as? NSNumber)?.doubleValue ?? 0,
+                                     top: (w["top"] as? NSNumber)?.doubleValue ?? 0,
+                                     width: (w["width"] as? NSNumber)?.doubleValue ?? 0,
+                                     height: (w["height"] as? NSNumber)?.doubleValue ?? 0,
+                                     focused: w["focused"] as? Bool ?? false,
+                                     incognito: w["incognito"] as? Bool ?? false)
             }
-            if !bundle.isEmpty { onTabs?(bundle, merged ?? []) }
+            // Gabungkan dengan tab & jendela dari profil lain di browser yang sama.
+            let (bundle, merged, mergedWins) = locked { () -> (String, [BrowserTab]?, [BrowserWindow]?) in
+                conn.tabs = list
+                conn.windows = winList
+                return (conn.bundleID, mergedTabs(conn.bundleID), mergedWindows(conn.bundleID))
+            }
+            if !bundle.isEmpty { onTabs?(bundle, merged ?? [], mergedWins ?? []) }
 
         case "status":
             guard let requestID = msg["requestId"] as? String, let state = msg["state"] as? String else { return }
@@ -330,6 +343,14 @@ final class Bridge: @unchecked Sendable {
         let conns = connections.values.filter { $0.bundleID == bundleID }
         guard !conns.isEmpty else { return nil }
         return conns.sorted { $0.fd < $1.fd }.flatMap(\.tabs)
+    }
+
+    /// Semua jendela browser dari semua sambungan (profil) satu browser. Panggil di dalam lock.
+    private func mergedWindows(_ bundleID: String) -> [BrowserWindow]? {
+        let conns = connections.values.filter { $0.bundleID == bundleID }
+        guard !conns.isEmpty else { return nil }
+        var seen = Set<Int>()
+        return conns.sorted { $0.fd < $1.fd }.flatMap(\.windows).filter { seen.insert($0.id).inserted }
     }
 
     private func send(_ conn: Connection, _ object: [String: Any]) {

@@ -150,15 +150,8 @@ struct SettingsPanel: View {
                         toggle(L10n.settingsShowMenuBarIcon,
                                detail: L10n.settingsShowMenuBarIconDetail,
                                isOn: $model.showMenuBarIcon)
-                        actionRow(L10n.settingsRecordingsFolderTitle,
-                                  detail: L10n.settingsRecordingsFolderDetail,
-                                  buttonTitle: L10n.settingsOpenButton,
-                                  icon: "folder",
-                                  fill: Color.white.opacity(0.14),
-                                  a11yLabel: L10n.menuOpenFolder) {
-                            model.openFolder()
-                        }
-                        .padding(.top, 2)
+                        folderRow
+                            .padding(.top, 2)
                         actionRow(L10n.menuQuit,
                                   detail: L10n.settingsQuitDetail,
                                   buttonTitle: L10n.settingsQuitButton,
@@ -223,6 +216,34 @@ struct SettingsPanel: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var folderRow: some View {
+        settingRow(L10n.settingsRecordingsFolderTitle, detail: model.recordingsDirDisplay, singleLineDetail: true) {
+            HStack(spacing: 6) {
+                if model.isCustomRecordingsDir {
+                    let resetShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    Button { model.resetRecordingsFolder() } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.85))
+                            .frame(width: 26, height: 26)
+                            .background(resetShape.fill(Color.white.opacity(0.12)))
+                            .hairline(resetShape)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.notch)
+                    .accessibilityLabel(L10n.settingsResetFolderHelp)
+                    .help(L10n.settingsResetFolderHelp)
+                }
+                rowButton(L10n.settingsChooseFolderButton,
+                          icon: "folder",
+                          fill: Color.white.opacity(0.14),
+                          a11yLabel: L10n.settingsRecordingsFolderTitle) {
+                    model.chooseRecordingsFolder()
+                }
+            }
+        }
+    }
+
     private func actionRow(
         _ title: String,
         detail: String,
@@ -233,30 +254,61 @@ struct SettingsPanel: View {
         a11yLabel: String,
         action: @escaping () -> Void
     ) -> some View {
+        settingRow(title, detail: detail) {
+            rowButton(buttonTitle, icon: icon, fill: fill, sheen: sheen, a11yLabel: a11yLabel, action: action)
+        }
+    }
+
+    private func settingRow<Control: View>(
+        _ title: String,
+        detail: String,
+        singleLineDetail: Bool = false,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 12, weight: .medium))
-                Text(detail)
-                    .font(.system(size: 10))
-                    .foregroundColor(.white.opacity(0.5))
-                    .fixedSize(horizontal: false, vertical: true)
+                if singleLineDetail {
+                    Text(detail)
+                        .font(.system(size: 10))
+                        .foregroundColor(.white.opacity(0.5))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(detail)
+                } else {
+                    Text(detail)
+                        .font(.system(size: 10))
+                        .foregroundColor(.white.opacity(0.5))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 8)
-            Button(action: action) {
-                let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-                Label(buttonTitle, systemImage: icon)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(shape.fill(fill))
-                    .overlay(sheen ? shape.fill(Theme.sheen).allowsHitTesting(false) : nil)
-                    .hairline(shape)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.notch)
-            .accessibilityLabel(a11yLabel)
+            control()
         }
+    }
+
+    private func rowButton(
+        _ title: String,
+        icon: String,
+        fill: Color,
+        sheen: Bool = false,
+        a11yLabel: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        return Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.white)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(shape.fill(fill))
+                .overlay(sheen ? shape.fill(Theme.sheen).allowsHitTesting(false) : nil)
+                .hairline(shape)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.notch)
+        .accessibilityLabel(a11yLabel)
     }
 }
 
