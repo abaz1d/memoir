@@ -1,3 +1,4 @@
+import AudioToolbox
 import AVFoundation
 import CoreAudio
 
@@ -36,6 +37,59 @@ enum AudioDevices {
         return string(id, kAudioDevicePropertyDeviceUID)
     }
 
+    /// Membaca volume input (0...1) dan status apakah perangkat mendukung pengaturan gain input.
+    static func inputVolumeState(uid: String) -> (volume: Float, canSet: Bool)? {
+        guard let id = deviceID(forUID: uid) else { return nil }
+        let targets = volumeTargets(for: id)
+        guard !targets.isEmpty else { return nil }
+        var values: [Float] = []
+        var anySettable = false
+        for target in targets {
+            var addr = target
+            if let v = float32(id, &addr) { values.append(v) }
+            var settable = DarwinBoolean(false)
+            if AudioObjectIsPropertySettable(id, &addr, &settable) == noErr, settable.boolValue {
+                anySettable = true
+            }
+        }
+        guard !values.isEmpty else { return nil }
+        let avg = values.reduce(0, +) / Float(values.count)
+        return (min(max(avg, 0), 1), anySettable)
+    }
+
+    @discardableResult
+    static func setInputVolume(_ volume: Float, uid: String) -> Bool {
+        guard let id = deviceID(forUID: uid) else { return false }
+        let targets = volumeTargets(for: id)
+        var clamped = Float32(min(max(volume, 0), 1))
+        var wrote = false
+        for target in targets {
+            var addr = target
+            var settable = DarwinBoolean(false)
+            guard AudioObjectIsPropertySettable(id, &addr, &settable) == noErr, settable.boolValue else { continue }
+            if AudioObjectSetPropertyData(id, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &clamped) == noErr {
+                wrote = true
+            }
+        }
+        return wrote
+    }
+
+    /// Memantau perubahan volume input dari luar (mis. System Settings) dan mengembalikan closure untuk berhenti memantau.
+    static func observeInputVolume(uid: String, handler: @escaping (Float) -> Void) -> (() -> Void)? {
+        guard let id = deviceID(forUID: uid), let primary = volumeTargets(for: id).first else { return nil }
+        var addr = primary
+        let block: AudioObjectPropertyListenerBlock = { _, _ in
+            if let state = inputVolumeState(uid: uid) {
+                handler(state.volume)
+            }
+        }
+        guard AudioObjectAddPropertyListenerBlock(id, &addr, .main, block) == noErr else { return nil }
+        return {
+            var removeAddr = primary
+            AudioObjectRemovePropertyListenerBlock(id, &removeAddr, .main, block)
+        }
+    }
+
     /// Panggil `handler` (di main queue) setiap perangkat dicolok/dicabut atau input default berubah.
     static func observeChanges(_ handler: @escaping () -> Void) {
         for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
@@ -63,8 +117,39 @@ enum AudioDevices {
     // MARK: - Helper
 
     private static func address(_ selector: AudioObjectPropertySelector,
-                                scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+                                scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+                                element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
+    }
+
+    private static func deviceID(forUID uid: String) -> AudioDeviceID? {
+        var addr = address(kAudioHardwarePropertyDevices)
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &addr, 0, nil, &size) == noErr, size > 0 else { return nil }
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(system, &addr, 0, nil, &size, &ids) == noErr else { return nil }
+        return ids.first { string($0, kAudioDevicePropertyDeviceUID) == uid }
+    }
+
+    private static func volumeTargets(for id: AudioDeviceID) -> [AudioObjectPropertyAddress] {
+        var virtual = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioObjectPropertyScopeInput)
+        if AudioObjectHasProperty(id, &virtual) {
+            return [virtual]
+        }
+        let channels = max(inputChannels(id), 1)
+        let elements = [kAudioObjectPropertyElementMain] + (1...channels).map { AudioObjectPropertyElement($0) }
+        return elements.compactMap { element in
+            var addr = address(kAudioDevicePropertyVolumeScalar, scope: kAudioObjectPropertyScopeInput, element: element)
+            return AudioObjectHasProperty(id, &addr) ? addr : nil
+        }
+    }
+
+    private static func float32(_ id: AudioDeviceID, _ addr: inout AudioObjectPropertyAddress) -> Float? {
+        var value: Float32 = 0
+        var size = UInt32(MemoryLayout<Float32>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr else { return nil }
+        return value
     }
 
     private static func inputChannels(_ id: AudioDeviceID) -> Int {

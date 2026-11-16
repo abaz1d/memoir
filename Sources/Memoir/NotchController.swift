@@ -15,6 +15,10 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override var safeAreaInsets: NSEdgeInsets { NSEdgeInsetsZero }
 }
 
+private final class ZeroSafeAreaHostingView<Content: View>: NSHostingView<Content> {
+    override var safeAreaInsets: NSEdgeInsets { NSEdgeInsetsZero }
+}
+
 /// Panel transparan yang menempel di notch. Saat kursor masuk ke area notch, menu melebar.
 @MainActor
 final class NotchController {
@@ -27,6 +31,8 @@ final class NotchController {
     private var mouseMonitors: [Any] = []
     private var lastTick = Date.distantPast
     private var lastInside = Date.distantPast
+    private var lastTopBarClickAt = Date.distantPast
+    private var lastTopBarClickLoc = NSPoint.zero
     private let panelSize = CGSize(width: 760, height: 800)
     private let flash = ScreenFlash()
     private var flashSub: AnyCancellable?
@@ -39,11 +45,12 @@ final class NotchController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         panel.isMovable = false
         panel.hidesOnDeactivate = false
+        // Set isFloatingPanel sebelum level: di AppKit, mengubah isFloatingPanel = true setelah level mereset level ke .floating (3).
         panel.isFloatingPanel = true
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
         panel.ignoresMouseEvents = true
         panel.contentView = FirstMouseHostingView(rootView: NotchView(model: model))
 
@@ -51,7 +58,7 @@ final class NotchController {
         panel.orderFrontRegardless()
         model.notchWindowID = CGWindowID(panel.windowNumber)
 
-        // Penanda momen: tepi seluruh layar menyala hijau sebentar (tidak ikut terekam).
+        // Penanda momen: tepi seluruh layar ikut menyala dengan border gradasi di belakang panel notch (tidak ikut terekam).
         flashSub = model.$markFlash
             .removeDuplicates()
             .sink { [weak self] mark in
@@ -74,6 +81,19 @@ final class NotchController {
             Task { @MainActor in self?.mouseMoved() }
             return event
         }) { mouseMonitors.append(local) }
+        if let click = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] event in
+            let winNum = event.windowNumber
+            let count = event.clickCount
+            Task { @MainActor in
+                guard let self, winNum == self.panel.windowNumber else { return }
+                self.handleTopBarClick(clickCount: count)
+            }
+            return event
+        }) { mouseMonitors.append(click) }
+        if let globalClick = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] event in
+            let count = event.clickCount
+            Task { @MainActor in self?.handleTopBarClick(clickCount: count) }
+        }) { mouseMonitors.append(globalClick) }
 
         let idle = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -85,7 +105,7 @@ final class NotchController {
 
     private func flashScreen() {
         guard let screen else { return }
-        flash.show(on: screen)
+        flash.show(on: screen, belowWindowNumber: panel.windowNumber)
     }
 
     /// Event gerak mouse bisa datang 60-120x per detik; cukup dicek maksimal ±30x per detik.
@@ -94,6 +114,33 @@ final class NotchController {
         guard now.timeIntervalSince(lastTick) >= 0.03 else { return }
         lastTick = now
         tick()
+    }
+
+    /// Tangkap klik dua kali di baris atas (dari ping hingga speed monitor) saat merekam untuk menandai momen.
+    private func handleTopBarClick(clickCount: Int) {
+        guard model.expanded,
+              model.phase == .recording,
+              let screen else { return }
+        let topHeight = max(model.topInset, 32) + 4
+        let topBarRect = NSRect(
+            x: screen.frame.midX - model.expandedSize.width / 2,
+            y: screen.frame.maxY - topHeight,
+            width: model.expandedSize.width,
+            height: topHeight
+        )
+        let loc = NSEvent.mouseLocation
+        guard topBarRect.contains(loc) else { return }
+        let now = Date()
+        let interval = max(NSEvent.doubleClickInterval, 0.45)
+        let withinTime = now.timeIntervalSince(lastTopBarClickAt) <= interval
+        let withinDist = hypot(loc.x - lastTopBarClickLoc.x, loc.y - lastTopBarClickLoc.y) <= 16
+        if (clickCount >= 2 && clickCount % 2 == 0) || (withinTime && withinDist) {
+            lastTopBarClickAt = .distantPast
+            model.addMarker()
+        } else {
+            lastTopBarClickAt = now
+            lastTopBarClickLoc = loc
+        }
     }
 
     private func setFastTimer(_ on: Bool) {
@@ -176,23 +223,25 @@ final class NotchController {
     }
 }
 
+private final class ScreenFlashWindow: NSWindow {
+    // Agar jendela kilatan 1 layar penuh tidak digeser ke bawah menu bar/notch oleh macOS.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
 
-/// Kilatan border hijau di sekeliling layar saat menandai momen.
-/// Jendelanya dibuat hanya saat kilatan muncul lalu dilepas lagi, jadi tidak memakan memori saat idle.
-/// Tidak ikut terekam: semua jendela Memoir dikecualikan dari filter perekaman layar.
+/// Kilatan border gradasi 1 layar penuh saat menandai momen (z-index di bawah kontainer notch, tidak ikut terekam).
 @MainActor
 final class ScreenFlash {
-    private var window: NSWindow?
+    private var window: ScreenFlashWindow?
     private var token = 0
 
-    func show(on screen: NSScreen) {
+    func show(on screen: NSScreen, belowWindowNumber notchWindowNumber: Int) {
         token += 1
         let current = token
         let window = self.window ?? makeWindow()
         self.window = window
         window.setFrame(screen.frame, display: true)
         window.alphaValue = 0
-        window.orderFrontRegardless()
+        window.order(.below, relativeTo: notchWindowNumber)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.12
             window.animator().alphaValue = 1
@@ -200,7 +249,6 @@ final class ScreenFlash {
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 900_000_000)
             guard let self, self.token == current else { return }
-            // Versi dengan completionHandler: di dalam Task, versi trailing-closure dianggap async.
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.45
                 window.animator().alphaValue = 0
@@ -212,26 +260,40 @@ final class ScreenFlash {
         }
     }
 
-    private func makeWindow() -> NSWindow {
-        let window = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+    private func makeWindow() -> ScreenFlashWindow {
+        let window = ScreenFlashWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = false
         window.ignoresMouseEvents = true
         window.isReleasedWhenClosed = false
         window.sharingType = .none
-        window.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
+        window.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        window.contentView = NSHostingView(rootView: ScreenFlashView())
+        window.contentView = ZeroSafeAreaHostingView(rootView: ScreenFlashView())
         return window
     }
 }
 
 private struct ScreenFlashView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(Color.green, lineWidth: 4)
-            .shadow(color: .green.opacity(0.8), radius: 8)
-            .ignoresSafeArea()
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { ctx in
+            let now = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
+            let angle = Angle.radians(NotchAuraBackground.cycleAngle(now, period: 6.5))
+            let gradient = AngularGradient(gradient: NotchAuraBackground.outerGradient,
+                                           center: UnitPoint(x: 0.5, y: 0.48),
+                                           angle: angle)
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(gradient, lineWidth: 10)
+                    .blur(radius: 8)
+                    .opacity(0.6)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(gradient, lineWidth: 4)
+            }
+        }
+        .ignoresSafeArea()
     }
 }

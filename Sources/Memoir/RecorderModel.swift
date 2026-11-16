@@ -21,9 +21,14 @@ struct NotchLayoutKey: Hashable {
 @MainActor
 final class RecorderModel: ObservableObject {
     @Published var mode: RecordingMode = .tab {
-        didSet { if mode == .tab, phase == .idle { refreshSources() } }
+        didSet {
+            if mode == .tab, phase == .idle { refreshSources() }
+            updateMicPreview()
+        }
     }
-    @Published var phase: Phase = .idle
+    @Published var phase: Phase = .idle {
+        didSet { updateMicPreview() }
+    }
     /// Online: rekam suara saja (tanpa video & tanpa PiP).
     @Published var audioOnly = Prefs.bool("memoir.audioOnly") {
         didSet { Prefs.set("memoir.audioOnly", audioOnly) }
@@ -45,10 +50,14 @@ final class RecorderModel: ObservableObject {
                 librarySearch = ""
                 openedRecording = nil
             }
+            updateMicPreview()
         }
     }
     @Published var showingSettings = false {
-        didSet { if showingSettings { showingLibrary = false } }
+        didSet {
+            if showingSettings { showingLibrary = false }
+            updateMicPreview()
+        }
     }
 
     // Pengaturan (tersimpan)
@@ -151,7 +160,10 @@ final class RecorderModel: ObservableObject {
     // Voice memo
     @Published var mics: [MicDevice] = []
     @Published var selectedMicIDs: [String] = Prefs.strings("memoir.selectedMics") {
-        didSet { Prefs.set("memoir.selectedMics", selectedMicIDs) }
+        didSet {
+            Prefs.set("memoir.selectedMics", selectedMicIDs)
+            updateMicPreview()
+        }
     }
     @Published var memoOutput: MemoOutput = Prefs.raw("memoir.memoOutput", default: .gabung) {
         didSet { Prefs.set("memoir.memoOutput", memoOutput.rawValue) }
@@ -159,11 +171,21 @@ final class RecorderModel: ObservableObject {
     @Published var isPaused = false
     /// Naik tiap kali daftar mic dipindai ulang (untuk animasi tombol refresh).
     @Published var micScanID = 0
+    @Published var micPermission: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+    @Published var isMicPreviewActive = false
+    @Published var micInputVolume: Float = 0
+    @Published var canAdjustMicVolume = false
+    var micVolumeObserverRemover: (() -> Void)?
+    var observedVolumeMicID: String?
+    let micPreviewLevel = AudioLevel()
+    let micMonitor = MicInputMonitor()
     let meter = AudioLevel()
     let network = NetworkMonitor()
 
     // Diisi oleh NotchController.
-    @Published var expanded = false
+    @Published var expanded = false {
+        didSet { updateMicPreview() }
+    }
     @Published var hasNotch = false
     @Published var notchSize = CGSize(width: 190, height: 32)
     /// Tinggi terukur aktual dari isi notch per state UI (sumber tunggal ukuran notch).
@@ -175,6 +197,7 @@ final class RecorderModel: ObservableObject {
     var activeAudioOnly = false
     /// Apakah rekaman yang sedang berjalan memakai mic (untuk tombol mute).
     var activeUsesMic = false
+    var isStartingTabMic = false
     let engine = CaptureEngine()
     var timer: Timer?
     private var startDate = Date()
@@ -185,7 +208,7 @@ final class RecorderModel: ObservableObject {
     private var memoBase: URL?
     private var memoNames: [String] = []
     private var activeMemoOutput: MemoOutput = .gabung
-    private var isStarting = false
+    var isStarting = false
 
     // Sumber & tab browser
     var shareable: SCShareableContent?
@@ -357,7 +380,7 @@ final class RecorderModel: ObservableObject {
             }
         case .waiting: body = 196
         case .recording, .saving:
-            body = 150 + (mutedSpeech ? 42 : 0) + (showsPreview ? 214 : 0)
+            body = 150 + (mutedSpeech ? 42 : 0) + (showsPreview ? 302 : 0)
         }
         return body + topInset
     }
@@ -439,15 +462,41 @@ final class RecorderModel: ObservableObject {
         case .togglePause:
             if phase == .recording { togglePause() }
         case .toggleMute:
-            if phase == .recording, activeUsesMic { toggleMute() }
+            if phase == .recording, canToggleMicDuringRecording { toggleMute() }
         case .mark:
             addMarker()
         }
     }
 
+    var canToggleMicDuringRecording: Bool {
+        activeUsesMic || tabSession != nil
+    }
+
     // MARK: - Rekam
 
     func toggleMute() {
+        guard phase == .recording else { return }
+        if !activeUsesMic {
+            guard let session = tabSession, !isStartingTabMic else { return }
+            isStartingTabMic = true
+            Task {
+                defer { isStartingTabMic = false }
+                let granted = await AVCaptureDevice.requestAccess(for: .audio)
+                micPermission = AVCaptureDevice.authorizationStatus(for: .audio)
+                guard granted, self.tabSession?.requestID == session.requestID, self.phase == .recording else {
+                    if !granted {
+                        self.message = "Izinkan mikrofon di System Settings → Privacy & Security → Microphone."
+                    }
+                    return
+                }
+                self.isMuted = false
+                self.mutedSpeech = false
+                self.activeUsesMic = true
+                MuteSound.play(muted: false)
+                await startTabMic(requestID: session.requestID)
+            }
+            return
+        }
         isMuted.toggle()
         engine.setMuted(isMuted)
         MuteSound.play(muted: isMuted)
@@ -469,11 +518,18 @@ final class RecorderModel: ObservableObject {
         let dir = Self.recordingsDir
 
         Task {
-            defer { isStarting = false }
+            defer {
+                isStarting = false
+                updateMicPreview()
+            }
+            await stopMicPreviewAndWait()
             do {
                 // Online: mic hanya bila tombol mic dinyalakan. Offline: selalu.
                 let wantsMic = mode == .tab ? onlineMic : true
                 let micGranted = wantsMic ? await AVCaptureDevice.requestAccess(for: .audio) : false
+                if wantsMic {
+                    micPermission = AVCaptureDevice.authorizationStatus(for: .audio)
+                }
                 activeUsesMic = micGranted
 
                 let source: CaptureSource
@@ -645,6 +701,9 @@ final class RecorderModel: ObservableObject {
             markFlash = nil
             mutedSpeech = false
             isPaused = false
+            isMuted = false
+            activeUsesMic = false
+            isStartingTabMic = false
             selectedSource = nil
             openedApp = nil
             pickerTab = .apps

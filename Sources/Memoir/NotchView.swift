@@ -28,6 +28,7 @@ struct NotchView: View {
                                 height: size.height,
                                 topRadius: topRadius,
                                 bottomRadius: bottomRadius,
+                                topInset: model.topInset,
                                 active: model.expanded,
                                 markFlash: model.markFlash != nil)
 
@@ -65,13 +66,11 @@ struct NotchView: View {
             }
 
             // Klik dua kali di baris notch (dari ping sampai kecepatan internet) saat merekam = tandai momen.
-            // Hanya ada selama merekam, jadi tidak memakan apa pun saat idle.
+            // Penanganan klik dilakukan oleh monitor .leftMouseDown di NotchController agar selalu responsif meski panel tidak aktif.
             if model.expanded && model.phase == .recording {
-                Color.white.opacity(0.001)
-                    .frame(width: size.width, height: max(model.topInset, 12))
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) { model.addMarker() }
-                    .help("Klik dua kali: tandai momen")
+                Color.black.opacity(0.01)
+                    .frame(width: size.width, height: max(model.topInset, 28))
+                    .help("Klik dua kali di sini: tandai momen")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -392,7 +391,7 @@ struct NotchView: View {
             if model.showsPreview {
                 pipImage(iconSize: 22)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 200)
+                    .frame(height: previewHeight)
             }
             if model.mutedSpeech {
                 HStack(spacing: 8) {
@@ -435,9 +434,9 @@ struct NotchView: View {
             }
             HStack(spacing: 8) {
                 pauseButton
-                if model.activeUsesMic { micButton(compact: true) }
+                micButton(compact: false)
                 pinMarkerButton
-                NotchActionButton(fill: Color.white.opacity(0.18)) {
+                NotchActionButton(fill: .red) {
                     model.stop()
                 } label: {
                     HStack(spacing: 6) {
@@ -447,6 +446,15 @@ struct NotchView: View {
                 }
             }
         }
+    }
+
+    private var previewHeight: CGFloat {
+        let width = model.expandedSize.width - 32
+        guard let image = model.preview, image.size.width > 1, image.size.height > 1 else {
+            return (width * 9 / 16).rounded()
+        }
+        let scaled = width * (image.size.height / image.size.width)
+        return min(max(scaled.rounded(), 200), 340)
     }
 
     private var pinMarkerButton: some View {
@@ -482,18 +490,23 @@ struct NotchView: View {
     }
 
     private func micButton(compact: Bool) -> some View {
-        NotchActionButton(fill: model.isMuted ? Color.orange.opacity(0.85) : Color.white.opacity(0.18), compact: compact) {
+        let muted = !model.activeUsesMic || model.isMuted
+        return NotchActionButton(fill: muted ? Color.orange.opacity(0.85) : Color.white.opacity(0.18), compact: compact) {
             model.toggleMute()
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: model.isMuted ? "mic.slash.fill" : "mic.fill")
+                Image(systemName: muted ? "mic.slash.fill" : "mic.fill")
                 if !compact {
-                    Text(model.isMuted ? "Unmute" : "Mute").font(.system(size: 13, weight: .semibold))
+                    Text(muted ? "Unmute" : "Mute").font(.system(size: 13, weight: .semibold))
                 }
             }
         }
-        .accessibilityLabel(model.isMuted ? "Unmute mikrofon" : "Mute mikrofon")
-        .help(model.isMuted ? "Mic mati — klik untuk menyalakan" : "Mic nyala — klik untuk mematikan")
+        .disabled(!model.canToggleMicDuringRecording)
+        .opacity(model.canToggleMicDuringRecording ? 1 : 0.45)
+        .accessibilityLabel(muted ? "Unmute mikrofon" : "Mute mikrofon")
+        .help(!model.canToggleMicDuringRecording
+              ? "Aktifkan \"Mic ikut\" sebelum mulai rekam layar atau jendela"
+              : (muted ? "Mic mati — klik untuk menyalakan" : "Mic nyala — klik untuk mematikan"))
     }
 
     private var footer: some View {

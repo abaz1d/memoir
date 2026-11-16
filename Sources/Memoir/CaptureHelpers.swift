@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import Foundation
 
@@ -141,5 +142,92 @@ final class CaptureAudioMeter {
         guard rms > 0 else { return 0 }
         let db = 20 * log10(rms)
         return min(max((db + 50) / 50, 0), 1)
+    }
+}
+
+/// Memantau intensitas input mikrofon secara ringan (tanpa menulis ke disk) untuk pratinjau Offline.
+final class MicInputMonitor: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    private let sessionQueue = DispatchQueue(label: "memoir.mic.preview.session")
+    private let sampleQueue = DispatchQueue(label: "memoir.mic.preview.samples")
+    private let meter = CaptureAudioMeter()
+    private var session: AVCaptureSession?
+    private var activeDeviceID: String?
+    private var levelHandler: (@Sendable (Float) -> Void)?
+
+    func start(deviceID: String?, onLevel: @escaping @Sendable (Float) -> Void) {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.levelHandler = onLevel
+            guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+                self.tearDown()
+                return
+            }
+            let device = deviceID.flatMap { AVCaptureDevice(uniqueID: $0) }
+                ?? AVCaptureDevice.default(for: .audio)
+            guard let device else {
+                self.tearDown()
+                return
+            }
+            if self.activeDeviceID == device.uniqueID, self.session?.isRunning == true {
+                return
+            }
+            self.tearDown()
+            self.meter.reset()
+
+            let session = AVCaptureSession()
+            session.beginConfiguration()
+            do {
+                let input = try AVCaptureDeviceInput(device: device)
+                guard session.canAddInput(input) else {
+                    session.commitConfiguration()
+                    return
+                }
+                session.addInput(input)
+
+                let output = AVCaptureAudioDataOutput()
+                output.setSampleBufferDelegate(self, queue: self.sampleQueue)
+                guard session.canAddOutput(output) else {
+                    session.commitConfiguration()
+                    return
+                }
+                session.addOutput(output)
+                session.commitConfiguration()
+                session.startRunning()
+                self.session = session
+                self.activeDeviceID = device.uniqueID
+            } catch {
+                session.commitConfiguration()
+            }
+        }
+    }
+
+    func stop() {
+        sessionQueue.async { [weak self] in
+            self?.tearDown()
+        }
+    }
+
+    func stopAndWait() async {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async { [weak self] in
+                self?.tearDown()
+                continuation.resume()
+            }
+        }
+    }
+
+    private func tearDown() {
+        if let session {
+            session.stopRunning()
+        }
+        session = nil
+        activeDeviceID = nil
+        levelHandler = nil
+        meter.reset()
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let handler = levelHandler else { return }
+        meter.report(sampleBuffer, onLevel: handler)
     }
 }

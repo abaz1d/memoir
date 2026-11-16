@@ -337,6 +337,7 @@ extension RecorderModel {
         } else if kept != selectedMicIDs {
             selectedMicIDs = kept
         }
+        updateMicPreview()
     }
 
     /// Pindai ulang, lalu kembali ke satu mic saja: mic default sistem.
@@ -356,5 +357,105 @@ extension RecorderModel {
         } else {
             selectedMicIDs.append(id)
         }
+    }
+
+    /// Mikrofon aktif pertama yang dipakai untuk pratinjau intensitas & pengaturan volume input.
+    var targetPreviewMicID: String? {
+        selectedMicIDs.first { id in mics.contains { $0.id == id } } ?? mics.first?.id
+    }
+
+    /// Nama mikrofon yang sedang dipantau pada meter pratinjau Offline.
+    var previewMicName: String? {
+        guard let id = targetPreviewMicID else { return nil }
+        return mics.first { $0.id == id }?.name
+    }
+
+    /// Nyalakan pemantauan level & kontrol volume input hanya saat tab Offline tampil dalam kondisi idle.
+    func updateMicPreview() {
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        if micPermission != status { micPermission = status }
+
+        let showingMicPanel = expanded
+            && phase == .idle
+            && !isStarting
+            && mode == .voiceMemo
+            && !showingLibrary
+            && !showingSettings
+            && !mics.isEmpty
+
+        if showingMicPanel, let targetID = targetPreviewMicID {
+            syncMicVolumeObserver(for: targetID)
+        } else {
+            clearMicVolumeObserver()
+        }
+
+        guard showingMicPanel, status == .authorized, let targetID = targetPreviewMicID else {
+            micMonitor.stop()
+            micPreviewLevel.value = 0
+            if isMicPreviewActive { isMicPreviewActive = false }
+            return
+        }
+
+        if !isMicPreviewActive { isMicPreviewActive = true }
+        micMonitor.start(deviceID: targetID) { [weak self] raw in
+            Task { @MainActor [weak self] in
+                guard let self, self.isMicPreviewActive else { return }
+                let cur = self.micPreviewLevel.value
+                self.micPreviewLevel.value = raw >= cur ? raw : max(raw, cur * 0.78)
+            }
+        }
+    }
+
+    func setMicInputVolume(_ volume: Float) {
+        let clamped = min(max(volume, 0), 1)
+        micInputVolume = clamped
+        guard let uid = targetPreviewMicID else { return }
+        _ = AudioDevices.setInputVolume(clamped, uid: uid)
+    }
+
+    private func syncMicVolumeObserver(for uid: String) {
+        if let state = AudioDevices.inputVolumeState(uid: uid) {
+            if abs(micInputVolume - state.volume) > 0.005 { micInputVolume = state.volume }
+            canAdjustMicVolume = state.canSet
+        } else {
+            micInputVolume = 0
+            canAdjustMicVolume = false
+        }
+        guard observedVolumeMicID != uid || micVolumeObserverRemover == nil else { return }
+        clearMicVolumeObserver()
+        observedVolumeMicID = uid
+        micVolumeObserverRemover = AudioDevices.observeInputVolume(uid: uid) { [weak self] volume in
+            Task { @MainActor [weak self] in
+                guard let self, self.observedVolumeMicID == uid else { return }
+                if abs(self.micInputVolume - volume) > 0.005 {
+                    self.micInputVolume = volume
+                }
+            }
+        }
+    }
+
+    private func clearMicVolumeObserver() {
+        micVolumeObserverRemover?()
+        micVolumeObserverRemover = nil
+        observedVolumeMicID = nil
+    }
+
+    func stopMicPreviewAndWait() async {
+        micPreviewLevel.value = 0
+        if isMicPreviewActive { isMicPreviewActive = false }
+        await micMonitor.stopAndWait()
+    }
+
+    func requestMicPermissionForPreview() {
+        Task {
+            _ = await AVCaptureDevice.requestAccess(for: .audio)
+            micPermission = AVCaptureDevice.authorizationStatus(for: .audio)
+            updateMicPreview()
+        }
+    }
+
+    func openMicPrivacySettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") else { return }
+        NSWorkspace.shared.open(url)
     }
 }

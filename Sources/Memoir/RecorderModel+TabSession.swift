@@ -41,8 +41,9 @@ extension RecorderModel {
     }
 
     /// Mic Anda direkam Memoir sendiri, lalu digabung dengan rekaman tab saat disimpan.
-    private func startTabMic(requestID: String) async {
+    func startTabMic(requestID: String) async {
         guard let mic = AVCaptureDevice.default(for: .audio) else {
+            activeUsesMic = false
             message = "Mic tidak ditemukan — merekam tab tanpa suara Anda."
             return
         }
@@ -50,8 +51,10 @@ extension RecorderModel {
         engine.setMuted(isMuted)
         do {
             try await engine.start(source: .microphones([mic.uniqueID]), outputURL: url)
+            engine.setMuted(isMuted)
             micOffset = Date().timeIntervalSince(tabStartedAt)
         } catch {
+            activeUsesMic = false
             message = "Mic gagal dipakai — merekam tab tanpa suara Anda."
             return
         }

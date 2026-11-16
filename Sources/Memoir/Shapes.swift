@@ -171,6 +171,7 @@ struct NotchAuraBackground: View {
     var height: CGFloat
     var topRadius: CGFloat
     var bottomRadius: CGFloat
+    var topInset: CGFloat = 32
     var active: Bool
     var markFlash: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -182,7 +183,7 @@ struct NotchAuraBackground: View {
     private static let geminiGreen = Color(red: 0x34 / 255.0, green: 0xA8 / 255.0, blue: 0x53 / 255.0)
     private static let geminiCyan = Color(red: 0x24 / 255.0, green: 0xC1 / 255.0, blue: 0xE0 / 255.0)
 
-    private static let outerGradient = Gradient(stops: [
+    static let outerGradient = Gradient(stops: [
         .init(color: geminiBlue, location: 0.00),
         .init(color: geminiViolet, location: 0.133),
         .init(color: geminiRed, location: 0.283),
@@ -219,8 +220,9 @@ struct NotchAuraBackground: View {
                 // Denyut intensitas dinamis (dua gelombang tak sefasa) agar pendarnya naik-turun lembut seperti versi HTML.
                 let waveOuter = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 3.8)))
                 let waveInner = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 6.2) + 1.4))
-                let outerOpacity = 0.54 + 0.24 * waveOuter
-                let innerOpacity = 0.44 + 0.24 * waveInner
+                let boost = markFlash ? 0.18 : 0.0
+                let outerOpacity = min(0.54 + 0.24 * waveOuter + boost, 1.0)
+                let innerOpacity = min(0.44 + 0.24 * waveInner + boost, 1.0)
 
                 // Render aura di resolusi 0.25x dalam buffer Metal tersendiri lalu upscale 4x (blur tetap halus, ~1000x lebih ringan di GPU).
                 ZStack {
@@ -246,6 +248,16 @@ struct NotchAuraBackground: View {
                 }
                 .frame(width: glowW, height: glowH)
                 .padding(18)
+                // Masking vertikal di koordinat 0.25x: tepi atas layar tetap bersih, namun pendaran sudah penuh naik menyelimuti bagian atas kontainer.
+                .mask {
+                    let topClear = 18.0 + max(topInset - 22, 6) * 0.25
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: topClear)
+                        LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 3.0)
+                        Color.white
+                    }
+                }
                 .drawingGroup()
                 .scaleEffect(4.0, anchor: .top)
                 .offset(y: -72)
@@ -258,18 +270,35 @@ struct NotchAuraBackground: View {
                 .fill(Color.black)
                 .frame(width: width, height: height)
 
-            // Umpan balik penanda momen: tepi notch menyala hijau sebentar.
-            shape
-                .stroke(Color.green, lineWidth: 2)
-                .frame(width: width, height: height)
-                .opacity(markFlash ? 1 : 0)
-                .animation(.easeOut(duration: 0.25), value: markFlash)
+            // Umpan balik penanda momen: border gradasi mengikuti sudut rotasi shadow aura agar terasa continuity, tanpa garis di tepi atas kontainer.
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !markFlash || reduceMotion)) { ctx in
+                let now = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
+                let spin = Self.cycleAngle(now, period: 6.5)
+                shape
+                    .stroke(AngularGradient(gradient: Self.outerGradient,
+                                            center: UnitPoint(x: 0.5, y: 0.48),
+                                            angle: .radians(spin)),
+                            lineWidth: 4.5)
+                    .clipShape(shape)
+                    .mask {
+                        let clearTop = active ? topInset + 4 : 6
+                        VStack(spacing: 0) {
+                            Color.clear.frame(height: clearTop)
+                            LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
+                                .frame(height: active ? 12 : 6)
+                            Color.white
+                        }
+                    }
+            }
+            .frame(width: width, height: height)
+            .opacity(markFlash ? 1 : 0)
+            .animation(.easeOut(duration: 0.25), value: markFlash)
         }
         .frame(width: width, height: height, alignment: .top)
         .allowsHitTesting(false)
     }
 
-    private static func cycleAngle(_ time: TimeInterval, period: TimeInterval) -> Double {
+    static func cycleAngle(_ time: TimeInterval, period: TimeInterval) -> Double {
         (time.truncatingRemainder(dividingBy: period) / period) * 2.0 * .pi
     }
 }

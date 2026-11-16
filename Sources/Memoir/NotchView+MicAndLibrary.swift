@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 extension NotchView {
@@ -69,6 +70,8 @@ extension NotchView {
             .frame(height: model.micListHeight)
             .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
 
+            micInputMeterRow
+
             if model.selectedMicIDs.count > 1 {
                 HStack(spacing: 6) {
                     Text("Hasil")
@@ -89,6 +92,108 @@ extension NotchView {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var micInputMeterRow: some View {
+        VStack(spacing: 7) {
+            if !model.mics.isEmpty {
+                HStack(spacing: 8) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.55))
+                        Text("Volume")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.7))
+                    }
+                    .frame(width: 72, alignment: .leading)
+
+                    if model.selectedMicIDs.count > 1, let name = model.previewMicName {
+                        Text(name)
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.45))
+                            .lineLimit(1)
+                            .frame(maxWidth: 90, alignment: .leading)
+                    }
+
+                    Image(systemName: "mic")
+                        .font(.system(size: 9))
+                        .foregroundColor(.white.opacity(0.45))
+
+                    Slider(
+                        value: Binding(
+                            get: { Double(model.micInputVolume) },
+                            set: { model.setMicInputVolume(Float($0)) }
+                        ),
+                        in: 0...1
+                    )
+                    .controlSize(.small)
+                    .disabled(!model.canAdjustMicVolume)
+                    .accessibilityLabel("Volume input mikrofon")
+
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(.white.opacity(model.canAdjustMicVolume ? 0.8 : 0.4))
+
+                    Text("\(Int((model.micInputVolume * 100).rounded()))%")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.white.opacity(model.canAdjustMicVolume ? 0.65 : 0.35))
+                        .frame(width: 44, alignment: .trailing)
+                }
+                .opacity(model.canAdjustMicVolume ? 1 : 0.55)
+                .help(model.canAdjustMicVolume
+                    ? "Atur volume input mikrofon (tersinkron dengan System Settings)"
+                    : "Perangkat ini tidak mendukung pengaturan volume input langsung")
+
+                Divider().background(Color.white.opacity(0.08))
+            }
+
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: "mic.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(.white.opacity(0.55))
+                    Text("Intensitas")
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.7))
+                }
+                .frame(width: 72, alignment: .leading)
+
+                if model.micPermission == .authorized {
+                    MicLevelMeter(meter: model.micPreviewLevel, active: model.isMicPreviewActive)
+                        .frame(maxWidth: .infinity)
+                } else if model.micPermission == .notDetermined {
+                    Text("Uji level suara mikrofon")
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.55))
+                    Spacer(minLength: 0)
+                    Button("Aktifkan") {
+                        model.requestMicPermissionForPreview()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.85))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                } else {
+                    Text("Izin mic belum aktif")
+                        .font(.system(size: 11))
+                        .foregroundColor(.orange.opacity(0.9))
+                    Spacer(minLength: 0)
+                    Button("Buka Pengaturan") {
+                        model.openMicPrivacySettings()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.85))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                }
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
     }
 
     // MARK: - Daftar rekaman
@@ -296,5 +401,64 @@ extension NotchView {
         parts.append(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
         parts.append(file.url.pathExtension.uppercased())
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Meter batang bertahap + pembacaan dB ringan berbasis Canvas untuk pratinjau volume mikrofon.
+private struct MicLevelMeter: View {
+    let meter: AudioLevel
+    let active: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active)) { _ in
+            Canvas { context, size in
+                let level = Double(min(max(active ? meter.value : 0, 0), 1))
+                let readoutWidth: CGFloat = 44
+                let barsWidth = max(size.width - readoutWidth - 6, 40)
+                let count = 24
+                let gap: CGFloat = 2
+                let barWidth = max((barsWidth - gap * CGFloat(count - 1)) / CGFloat(count), 1.5)
+                let activeBars = Int((level * Double(count)).rounded(.up))
+                let barHeight = min(size.height, 10)
+                let top = (size.height - barHeight) / 2
+
+                for i in 0..<count {
+                    let ratio = Double(i + 1) / Double(count)
+                    let rect = CGRect(
+                        x: CGFloat(i) * (barWidth + gap),
+                        y: top,
+                        width: barWidth,
+                        height: barHeight
+                    )
+                    let path = Path(roundedRect: rect, cornerRadius: barWidth / 2)
+                    let color: Color
+                    if i < activeBars && level > 0.02 {
+                        if ratio > 0.85 {
+                            color = .red
+                        } else if ratio > 0.65 {
+                            color = .orange
+                        } else {
+                            color = .green
+                        }
+                    } else {
+                        color = .white.opacity(0.12)
+                    }
+                    context.fill(path, with: .color(color))
+                }
+
+                let db = Int((level * 50 - 50).rounded())
+                let label = level < 0.03 ? "Diam" : "\(db) dB"
+                let labelColor: Color = level >= 0.85 ? .red : (level >= 0.65 ? .orange : (level >= 0.08 ? .green : .white.opacity(0.45)))
+                let resolved = context.resolve(
+                    Text(label)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(labelColor)
+                )
+                context.draw(resolved, at: CGPoint(x: size.width, y: size.height / 2), anchor: .trailing)
+            }
+        }
+        .frame(height: 14)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Intensitas volume mikrofon")
     }
 }
