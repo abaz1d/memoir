@@ -20,7 +20,7 @@ extension NotchView {
                         .animation(.easeInOut(duration: 0.5), value: model.micScanID)
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.notch)
                 .accessibilityLabel(L10n.resetMicA11y)
                 .help(L10n.resetMicHelp)
             }
@@ -61,7 +61,7 @@ extension NotchView {
                                 .fill(on ? Color.white.opacity(0.09) : Color.clear))
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.notch)
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
@@ -69,7 +69,7 @@ extension NotchView {
                 .animation(.easeOut(duration: 0.15), value: model.selectedMicIDs)
             }
             .frame(height: model.micListHeight)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
+            .surface(9)
 
             micInputMeterRow
 
@@ -88,7 +88,7 @@ extension NotchView {
                                     .fill(model.memoOutput == option ? Color.white.opacity(0.22) : Color.white.opacity(0.07)))
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.notch)
                         .accessibilityAddTraits(model.memoOutput == option ? .isSelected : [])
                     }
                 }
@@ -144,7 +144,7 @@ extension NotchView {
                         .foregroundColor(.white.opacity(model.canAdjustMicVolume ? 0.8 : 0.4))
 
                     Text("\(Int((model.micInputVolume * 100).rounded()))%")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: 10).monospacedDigit())
                         .foregroundColor(.white.opacity(model.canAdjustMicVolume ? 0.65 : 0.35))
                         .frame(width: 44, alignment: .trailing)
                 }
@@ -179,7 +179,7 @@ extension NotchView {
                     Button(L10n.enableButton) {
                         model.requestMicPermissionForPreview()
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(.white.opacity(0.85))
                     .padding(.horizontal, 8).padding(.vertical, 3)
@@ -192,7 +192,7 @@ extension NotchView {
                     Button(L10n.openSettingsButton) {
                         model.openMicPrivacySettings()
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundColor(.white.opacity(0.85))
                     .padding(.horizontal, 8).padding(.vertical, 3)
@@ -201,7 +201,7 @@ extension NotchView {
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
+        .surface(9)
     }
 
     // MARK: - Daftar rekaman
@@ -231,7 +231,7 @@ extension NotchView {
                     Image(systemName: "folder").font(.system(size: 11))
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.notch)
                 .accessibilityLabel(L10n.openFolderA11y)
                 .help(L10n.openFolderHelp)
             }
@@ -247,12 +247,12 @@ extension NotchView {
                         Image(systemName: "xmark.circle.fill").font(.system(size: 11))
                             .foregroundColor(.white.opacity(0.5))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                     .accessibilityLabel(L10n.clearSearchRecordingsA11y)
                 }
             }
             .padding(.horizontal, 9).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.07)))
+            .surface(8, fill: 0.07)
 
             RoundedScrollView {
                 LazyVStack(spacing: 4) {
@@ -271,7 +271,7 @@ extension NotchView {
                 .animation(.easeOut(duration: 0.18), value: model.library)
             }
             .frame(height: 420)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
+            .surface(9)
         }
     }
 
@@ -285,7 +285,7 @@ extension NotchView {
                     .background(Circle().fill(playing ? Color.accentColor : Color.white.opacity(0.1)))
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.notch)
             .accessibilityLabel(file.isAudio ? (playing ? L10n.stopPlaybackA11y : L10n.play) : L10n.openVideo)
             .help(file.isAudio ? (playing ? L10n.stop : L10n.play) : L10n.openVideo)
 
@@ -320,7 +320,7 @@ extension NotchView {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.notch)
             .accessibilityLabel(L10n.openDetailsA11y(file.title))
             .help(L10n.openDetailsHelp)
 
@@ -333,7 +333,7 @@ extension NotchView {
                             .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.12)))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                     Button {
                         confirmDelete = nil
                         model.delete(file)
@@ -343,7 +343,7 @@ extension NotchView {
                             .background(RoundedRectangle(cornerRadius: 6).fill(Color.red))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                     .help(L10n.moveToTrashHelp)
                 }
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
@@ -355,7 +355,7 @@ extension NotchView {
                             .foregroundColor(.white.opacity(0.7))
                             .frame(width: 24, height: 24).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                     .accessibilityLabel(L10n.deleteTitleA11y(file.title))
                     .help(L10n.deleteMoveToTrashHelp)
                 }
@@ -366,6 +366,7 @@ extension NotchView {
         .background(RoundedRectangle(cornerRadius: 8)
             .fill(confirmDelete == file.url ? Color.red.opacity(0.14)
                   : playing ? Color.white.opacity(0.1) : Color.white.opacity(0.04)))
+        .hairline(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .animation(.easeOut(duration: 0.18), value: playing)
         .animation(.easeOut(duration: 0.18), value: confirmDelete)
     }
@@ -378,7 +379,7 @@ extension NotchView {
             TranscriptBadge(job: job, done: file.hasTranscript)
                 .frame(width: 24, height: 24).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
         .disabled(!supported)
         .opacity(supported ? 1 : 0.3)
         .accessibilityLabel(Self.transcriptHelp(job, done: file.hasTranscript, supported: supported))
@@ -472,7 +473,7 @@ private struct MicLevelMeter: View {
                 let labelColor: Color = level >= 0.85 ? .red : .white.opacity(level >= 0.08 ? 0.75 : 0.45)
                 let resolved = context.resolve(
                     Text(label)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: 10).monospacedDigit())
                         .foregroundColor(labelColor)
                 )
                 context.draw(resolved, at: CGPoint(x: size.width, y: size.height / 2), anchor: .trailing)

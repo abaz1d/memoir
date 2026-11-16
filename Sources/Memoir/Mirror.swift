@@ -172,7 +172,7 @@ struct MirrorPanel: View {
                 .background(Capsule().fill(Color.white.opacity(0.14)))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
     }
 }
 
@@ -189,7 +189,7 @@ struct PanelBackButton: View {
                 .background(Circle().fill(Color.white.opacity(0.1)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
         .accessibilityLabel(L10n.backTitle)
         .help(L10n.backTitle)
     }

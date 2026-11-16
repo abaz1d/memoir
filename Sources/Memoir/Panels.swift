@@ -149,7 +149,7 @@ struct SettingsPanel: View {
                                 .padding(.horizontal, 10).padding(.vertical, 6)
                                 .background(Capsule().fill(Color.white.opacity(0.12)))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.notch)
                     }
                     sectionDivider
                     // Versi & pembuat, diambil dari Info.plist.
@@ -164,7 +164,7 @@ struct SettingsPanel: View {
             }
             // Mengisi sisa tinggi sampai footer: tidak ada celah kosong di atas footer.
             .frame(maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
+            .surface(9)
         }
         .frame(maxHeight: .infinity, alignment: .top)
     }
@@ -178,8 +178,7 @@ struct SettingsPanel: View {
     private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title.uppercased())
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundColor(.white.opacity(0.4))
+                .sectionHeaderStyle()
                 .padding(.bottom, 1)
             content()
         }
@@ -251,7 +250,7 @@ struct RecordingDetailView: View {
                     Image(systemName: "folder").font(.system(size: 11))
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.notch)
                 .accessibilityLabel(L10n.revealInFinder)
                 .help(L10n.revealInFinder)
             }
@@ -278,7 +277,7 @@ struct RecordingDetailView: View {
                             .padding(.horizontal, 12).padding(.vertical, 6)
                             .background(Capsule().fill(Color.white.opacity(0.14)))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 40)
@@ -313,7 +312,7 @@ struct RecordingDetailView: View {
                                 .background(Capsule().fill(Color.white.opacity(0.12)))
                                 .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.notch)
                         Button {
                             confirmRedo = false
                             model.startTranscript(file.url)
@@ -325,7 +324,7 @@ struct RecordingDetailView: View {
                                 .foregroundColor(.black)
                                 .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.notch)
                         .help(L10n.redoConfirmHelp)
                     }
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
@@ -365,12 +364,12 @@ struct RecordingDetailView: View {
                                     Image(systemName: "xmark.circle.fill").font(.system(size: 10))
                                         .foregroundColor(.white.opacity(0.5))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.notch)
                                 .accessibilityLabel(L10n.clearTranscriptSearchA11y)
                             }
                         }
                         .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.06)))
+                        .surface(7, fill: 0.06)
                         .padding(.horizontal, 4).padding(.top, 4)
 
                         if filtered.isEmpty {
@@ -387,7 +386,7 @@ struct RecordingDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
+            .surface(9)
         }
         .frame(maxHeight: .infinity)
         // Mengisi sisa tinggi panel (tidak berbagi dengan Spacer di bawahnya).
@@ -420,7 +419,7 @@ struct RecordingDetailView: View {
                                 .fill(on ? Color.white.opacity(0.09) : Color.clear))
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.notch)
                         .id(index)
                     }
                 }
@@ -500,7 +499,7 @@ struct RecordingDetailView: View {
                 .background(Capsule().fill(Color.white.opacity(0.14)))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
     }
 
     private func transcriptAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -511,7 +510,7 @@ struct RecordingDetailView: View {
                 .background(Capsule().fill(Color.white.opacity(0.1)))
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
     }
 
     // Video: gambar; audio: ikon gelombang.
@@ -532,7 +531,7 @@ struct RecordingDetailView: View {
                 Color.white.opacity(0.001)
                     .contentShape(RoundedRectangle(cornerRadius: 9))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.notch)
             .accessibilityLabel(L10n.playbackAccessibility(model.detailPlaying))
         }
         .frame(height: file.isAudio ? 70 : 200)
@@ -549,7 +548,7 @@ struct RecordingDetailView: View {
                         .background(Circle().fill(Color.white.opacity(0.14)))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.notch)
                 .accessibilityLabel(model.detailPlaying ? L10n.pause : L10n.play)
                 skipButton(delta: 5, icon: "goforward.5", label: L10n.skipForwardA11y)
             }
@@ -590,7 +589,7 @@ struct RecordingDetailView: View {
                         .background(Capsule().fill(Color.white.opacity(0.12)))
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.notch)
                 .accessibilityLabel(L10n.playbackSpeedA11y(model.detailRate))
                 .help(L10n.playbackSpeedHelp)
 
@@ -602,7 +601,7 @@ struct RecordingDetailView: View {
                         .background(Circle().fill(Color.white.opacity(0.1)))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.notch)
                 .accessibilityLabel(model.detailMuted ? L10n.unmuteAudio : L10n.muteAudio)
                 .help(model.detailMuted ? L10n.playerMutedHelp : L10n.playerMuteHelp)
             }
@@ -618,7 +617,7 @@ struct RecordingDetailView: View {
                 .background(Circle().fill(Color.white.opacity(0.1)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
         .disabled(model.detailDuration <= 0)
         .opacity(model.detailDuration > 0 ? 1 : 0.4)
         .accessibilityLabel(label)
@@ -651,7 +650,7 @@ struct RecordingDetailView: View {
                                 .background(Capsule().fill(Color.green.opacity(0.28)))
                                 .contentShape(Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.notch)
                         }
                     }
                 }
@@ -687,7 +686,7 @@ struct RecordingDetailView: View {
             }
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
+        .surface(9)
         .animation(.easeOut(duration: 0.18), value: model.trimming)
     }
 
@@ -706,7 +705,7 @@ struct RecordingDetailView: View {
                 Image(systemName: "scope").font(.system(size: 10))
                     .frame(width: 24, height: 24).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.notch)
             .accessibilityLabel(L10n.useCurrentPosition)
             .help(L10n.useCurrentPosition)
         }
@@ -720,6 +719,6 @@ struct RecordingDetailView: View {
                 .background(RoundedRectangle(cornerRadius: 7).fill(fill))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
     }
 }

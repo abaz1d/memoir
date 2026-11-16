@@ -170,7 +170,7 @@ struct NotchView: View {
                     .truncationMode(.tail)
             }
         }
-        .font(.system(size: 11, weight: .medium).monospacedDigit())
+        .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
         .transition(.opacity)
     }
 
@@ -252,7 +252,7 @@ struct NotchView: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
@@ -342,7 +342,7 @@ struct NotchView: View {
             .font(.system(size: 12))
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.06)))
+            .surface(9, fill: 0.06)
             NotchActionButton(fill: Color.white.opacity(0.18)) {
                 model.stop()
             } label: {
@@ -383,7 +383,7 @@ struct NotchView: View {
         }
         .animation(.easeOut(duration: 0.18), value: model.resolution)
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
+        .surface(9)
     }
 
     /// Online: ikutkan mic Anda juga (default mati).
@@ -418,7 +418,7 @@ struct NotchView: View {
                             .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.9)))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
                 .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.1)))
@@ -432,7 +432,7 @@ struct NotchView: View {
                     BlinkingDot(color: .red, size: 10)
                 }
                 Text(model.elapsedText)
-                    .font(.system(size: 22, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
                     .fixedSize()
                 // Gelombang memenuhi sisa ruang di antara timer dan label mode.
                 WaveView(meter: model.meter, active: !model.isPaused)
@@ -486,7 +486,7 @@ struct NotchView: View {
                     .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.14)))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.notch)
             Button {
                 confirmDiscard = false
                 model.discard()
@@ -499,11 +499,12 @@ struct NotchView: View {
                     .background(RoundedRectangle(cornerRadius: 7).fill(Color.red))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.notch)
         }
         .padding(.horizontal, 10)
         .frame(height: 36)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.red.opacity(0.14)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.red.opacity(0.14)))
+        .hairline(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .transition(.opacity)
     }
 
@@ -529,7 +530,7 @@ struct NotchView: View {
     private var countdownContent: some View {
         VStack(spacing: 12) {
             Text("\(model.countdownRemaining)")
-                .font(.system(size: 36, weight: .bold).monospacedDigit())
+                .font(.system(size: 36, weight: .bold, design: .rounded).monospacedDigit())
                 .foregroundColor(.white)
                 .contentTransition(.numericText())
                 .animation(.easeOut(duration: 0.2), value: model.countdownRemaining)
@@ -572,7 +573,7 @@ struct NotchView: View {
                     .background(model.isPaused ? Color.white.opacity(0.92) : Color.white.opacity(0.18))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.notch)
             .accessibilityLabel(model.isPaused ? L10n.resume : L10n.pause)
             .help(model.isPaused ? L10n.resume : L10n.pause)
 
@@ -587,11 +588,12 @@ struct NotchView: View {
                 .background(Color.red)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.notch)
             .accessibilityLabel(L10n.stopAndSave)
             .help(L10n.stopAndSave)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .sheen(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .animation(.easeOut(duration: 0.15), value: model.isPaused)
     }
 
@@ -613,9 +615,10 @@ struct NotchView: View {
                 .foregroundColor(on ? .black : .white)
                 .frame(width: 36, height: 36)
                 .background(Circle().fill(on ? Color.white.opacity(0.9) : Color.white.opacity(0.14)))
+                .hairline(Circle())
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
         .animation(.easeOut(duration: 0.15), value: on)
     }
 
@@ -645,7 +648,7 @@ struct NotchView: View {
                         .background(Circle().fill(model.isPinned ? Color.white.opacity(0.9) : Color.white.opacity(0.12)))
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.notch)
                 .accessibilityLabel(model.isPinned ? L10n.unpinA11y : L10n.pinA11y)
                 .help(model.isPinned ? L10n.pinnedHelp : L10n.pinA11y)
 
@@ -657,7 +660,7 @@ struct NotchView: View {
                             .background(Circle().fill(Color.white.opacity(0.12)))
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                     .accessibilityLabel(L10n.mirrorTitle)
                     .help(L10n.mirrorHelp)
 
@@ -668,7 +671,7 @@ struct NotchView: View {
                             .background(Circle().fill(Color.white.opacity(0.12)))
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                     .accessibilityLabel(L10n.settingsTitle)
                     .help(L10n.settingsTitle)
                 }
@@ -681,7 +684,7 @@ struct NotchView: View {
                             .background(Capsule().fill(Color.white.opacity(0.12)))
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.notch)
                     .fixedSize()
                 }
             }
@@ -709,7 +712,7 @@ struct NotchView: View {
                     .frame(width: 18, height: 18)
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.notch)
             .accessibilityLabel(L10n.dismissBannerA11y)
         }
         .padding(.horizontal, 7).padding(.vertical, 3)

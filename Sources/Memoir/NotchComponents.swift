@@ -147,10 +147,11 @@ struct NotchActionButton<Label: View>: View {
                 .frame(maxWidth: compact ? nil : .infinity)
                 .padding(.vertical, 9)
                 .padding(.horizontal, compact ? 14 : 0)
-                .background(RoundedRectangle(cornerRadius: 10).fill(fill))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(fill))
+                .sheen(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
     }
 }
 
@@ -174,12 +175,12 @@ struct SegmentedPill<Option: Hashable & Identifiable>: View {
                             .fill(on ? Color.white.opacity(0.18) : Color.clear))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.notch)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
+        .surface(8, fill: 0.06)
     }
 }
 

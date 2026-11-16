@@ -15,7 +15,7 @@ extension NotchView {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11))
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.notch)
                 .accessibilityLabel(L10n.refreshListA11y)
                 .help(L10n.refreshListHelp)
             }
@@ -31,8 +31,8 @@ extension NotchView {
             }
             .frame(height: 280)
             .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
-            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .surface(9)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             HStack(spacing: 5) {
                 Image(systemName: model.selectionLabel == nil ? "circle.dashed" : "checkmark.circle.fill")
@@ -61,7 +61,7 @@ extension NotchView {
             .background(RoundedRectangle(cornerRadius: 7).fill(active ? Color.white.opacity(0.14) : Color.clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
@@ -135,7 +135,7 @@ extension NotchView {
                     .padding(.vertical, 4).padding(.horizontal, 4)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.notch)
                 Spacer(minLength: 12)
                 appIcon(app).frame(width: 14, height: 14)
                 Text(app.name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
@@ -224,7 +224,7 @@ extension NotchView {
                 .strokeBorder(Color.white.opacity(selected ? 0.35 : 0), lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -284,7 +284,7 @@ extension NotchView {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.notch)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -312,17 +312,16 @@ extension NotchView {
                 .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.18)))
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.notch)
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.06)))
+        .surface(7, fill: 0.06)
     }
 
     private func sectionLabel(_ text: String) -> some View {
         Text(text.uppercased())
-            .font(.system(size: 9, weight: .semibold))
-            .foregroundColor(.white.opacity(0.4))
+            .sectionHeaderStyle()
             .padding(.horizontal, 4)
             .padding(.top, 2)
     }
