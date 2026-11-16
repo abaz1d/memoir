@@ -66,7 +66,7 @@ extension NotchView {
     }
 
     private var screensGrid: some View {
-        ScrollView {
+        RoundedScrollView {
             LazyVGrid(columns: Self.gridColumns, spacing: 10) {
                 ForEach(model.displays) { item in
                     let id = SourceID.display(item.id)
@@ -81,7 +81,7 @@ extension NotchView {
     }
 
     private var appsGrid: some View {
-        ScrollView {
+        RoundedScrollView {
             if model.apps.isEmpty {
                 Text(L10n.noAppsFound)
                     .font(.system(size: 11))
@@ -142,7 +142,7 @@ extension NotchView {
             }
             .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
 
-            ScrollView {
+            RoundedScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     if let source = model.tabSource(for: app) {
                         tabsSection(source.tabs, key: source.key)

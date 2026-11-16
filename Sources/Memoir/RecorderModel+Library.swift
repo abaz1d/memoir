@@ -176,6 +176,10 @@ extension RecorderModel {
                            toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
+    func skipDetail(by delta: Double) {
+        seekDetail(to: detailTime + delta)
+    }
+
     /// Lompat ke penanda lalu putar.
     func jump(to marker: Marker) {
         seekDetail(to: marker.time)

@@ -50,7 +50,7 @@ struct SettingsPanel: View {
             }
             .frame(height: 24)
 
-            ScrollView {
+            RoundedScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     section(L10n.settingsLanguageSection) {
                         HStack(alignment: .center, spacing: 10) {
@@ -215,31 +215,23 @@ struct RecordingDetailView: View {
     @ObservedObject var model: RecorderModel
     let file: RecordingFile
     @State private var transcriptQuery = ""
+    @State private var confirmRedo = false
 
     private var playable: Bool { RecorderModel.isPlayable(file.url) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Button { model.openedRecording = nil } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
-                        Text(L10n.recordingsTitle).font(.system(size: 11))
-                    }
-                    .foregroundColor(.white.opacity(0.7))
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            HStack(spacing: 8) {
+                PanelBackButton { model.openedRecording = nil }
+                MarqueeText(text: file.title, font: .system(size: 13, weight: .semibold), color: .white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if playable {
                     SegmentedPill(options: DetailTab.allCases,
                                   selection: $model.detailTab,
                                   horizontalPadding: 8,
                                   title: \.title)
+                        .fixedSize()
                 }
-                Spacer(minLength: 8)
-                MarqueeText(text: file.title, font: .system(size: 12, weight: .semibold), color: .white)
-                    .frame(maxWidth: playable ? 150 : 240)
                 Button { model.reveal(file) } label: {
                     Image(systemName: "folder").font(.system(size: 11))
                         .frame(width: 24, height: 24).contentShape(Rectangle())
@@ -248,6 +240,7 @@ struct RecordingDetailView: View {
                 .accessibilityLabel(L10n.revealInFinder)
                 .help(L10n.revealInFinder)
             }
+            .frame(height: 24)
 
             if playable && model.detailTab == .transkrip {
                 transport
@@ -279,6 +272,8 @@ struct RecordingDetailView: View {
         }
         .frame(height: 500, alignment: .top)
         .animation(.easeOut(duration: 0.18), value: model.detailTab)
+        .onChange(of: file.url) { _, _ in confirmRedo = false }
+        .onChange(of: model.detailTab) { _, _ in confirmRedo = false }
     }
 
     // MARK: Transkrip
@@ -289,19 +284,52 @@ struct RecordingDetailView: View {
         let transcript = model.detailTranscript
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(L10n.transcriptHeaderCount(transcript?.segments.count))
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.4))
-                Spacer(minLength: 0)
-                if job == nil, let transcript {
-                    if !transcript.segments.isEmpty {
-                        transcriptAction(L10n.copyTitle, icon: "doc.on.doc") { model.copyTranscript() }
-                        transcriptAction(L10n.saveTxtTitle, icon: "square.and.arrow.down") { model.exportTranscript(file) }
+                if confirmRedo && job == nil {
+                    Text(L10n.redoConfirmPrompt)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.orange)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    HStack(spacing: 4) {
+                        Button { confirmRedo = false } label: {
+                            Text(L10n.cancel)
+                                .font(.system(size: 10, weight: .semibold))
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Capsule().fill(Color.white.opacity(0.12)))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            confirmRedo = false
+                            model.startTranscript(file.url)
+                        } label: {
+                            Text(L10n.redoTitle)
+                                .font(.system(size: 10, weight: .semibold))
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Capsule().fill(Color.orange))
+                                .foregroundColor(.black)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .help(L10n.redoConfirmHelp)
                     }
-                    transcriptAction(L10n.redoTitle, icon: "arrow.clockwise") { model.startTranscript(file.url) }
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+                } else {
+                    Text(L10n.transcriptHeaderCount(transcript?.segments.count))
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.4))
+                    Spacer(minLength: 0)
+                    if job == nil, let transcript {
+                        if !transcript.segments.isEmpty {
+                            transcriptAction(L10n.copyTitle, icon: "doc.on.doc") { model.copyTranscript() }
+                            transcriptAction(L10n.saveTxtTitle, icon: "square.and.arrow.down") { model.exportTranscript(file) }
+                        }
+                        transcriptAction(L10n.redoTitle, icon: "arrow.clockwise") { confirmRedo = true }
+                    }
                 }
             }
             .frame(height: 20)
+            .animation(.easeOut(duration: 0.18), value: confirmRedo)
 
             Group {
                 if let job {
@@ -355,7 +383,7 @@ struct RecordingDetailView: View {
         // Baris yang sedang diputar disorot berdasarkan seluruh transkrip (bukan hasil filter) agar akurat saat mencari.
         let current = activeStart.flatMap { target in segments.firstIndex { $0.start == target } }
         return ScrollViewReader { proxy in
-            ScrollView {
+            RoundedScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
                         let on = index == current
@@ -496,38 +524,44 @@ struct RecordingDetailView: View {
     }
 
     private var transport: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Button { model.toggleDetailPlay() } label: {
-                Image(systemName: model.detailPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 12))
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(Color.white.opacity(0.14)))
-                    .contentShape(Circle())
+        HStack(alignment: .center, spacing: 8) {
+            HStack(spacing: 4) {
+                skipButton(delta: -5, icon: "gobackward.5", label: L10n.skipBackwardA11y)
+                Button { model.toggleDetailPlay() } label: {
+                    Image(systemName: model.detailPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 11))
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.white.opacity(0.14)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.detailPlaying ? L10n.pause : L10n.play)
+                skipButton(delta: 5, icon: "goforward.5", label: L10n.skipForwardA11y)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(model.detailPlaying ? L10n.pause : L10n.play)
 
-            VStack(spacing: 3) {
-                Slider(value: Binding(get: { model.detailTime },
-                                      set: { model.seekDetail(to: $0) }),
-                       in: 0...max(model.detailDuration, 0.1))
-                    .controlSize(.small)
-                // Titik-titik penanda sejajar persis di lebar track Slider.
-                GeometryReader { geo in
-                    if model.detailDuration > 0 {
-                        let inset: CGFloat = 6
-                        let trackW = max(geo.size.width - inset * 2, 1)
-                        ForEach(model.detailMarkers) { marker in
-                            let ratio = min(max(marker.time / model.detailDuration, 0), 1)
-                            Circle()
-                                .fill(Color.green)
-                                .frame(width: 5, height: 5)
-                                .offset(x: inset + trackW * CGFloat(ratio) - 2.5)
+            Slider(value: Binding(get: { model.detailTime },
+                                  set: { model.seekDetail(to: $0) }),
+                   in: 0...max(model.detailDuration, 0.1))
+                .controlSize(.small)
+                .overlay(alignment: .bottom) {
+                    // Titik-titik penanda sejajar di lebar track Slider tanpa menggeser alignment tengah Slider.
+                    GeometryReader { geo in
+                        if model.detailDuration > 0 {
+                            let inset: CGFloat = 6
+                            let trackW = max(geo.size.width - inset * 2, 1)
+                            ForEach(model.detailMarkers) { marker in
+                                let ratio = min(max(marker.time / model.detailDuration, 0), 1)
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 5, height: 5)
+                                    .offset(x: inset + trackW * CGFloat(ratio) - 2.5)
+                            }
                         }
                     }
+                    .frame(height: 5)
+                    .offset(y: 4)
+                    .allowsHitTesting(false)
                 }
-                .frame(height: 5)
-            }
 
             HStack(spacing: 5) {
                 Text("\(Marker.format(model.detailTime)) / \(Marker.format(model.detailDuration))")
@@ -557,8 +591,23 @@ struct RecordingDetailView: View {
                 .accessibilityLabel(model.detailMuted ? L10n.unmuteAudio : L10n.muteAudio)
                 .help(model.detailMuted ? L10n.playerMutedHelp : L10n.playerMuteHelp)
             }
-            .padding(.top, 3)
         }
+    }
+
+    private func skipButton(delta: Double, icon: String, label: String) -> some View {
+        Button { model.skipDetail(by: delta) } label: {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(.white.opacity(0.8))
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Color.white.opacity(0.1)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.detailDuration <= 0)
+        .opacity(model.detailDuration > 0 ? 1 : 0.4)
+        .accessibilityLabel(label)
+        .help(label)
     }
 
     private var markersRow: some View {

@@ -25,7 +25,7 @@ extension NotchView {
                 .help(L10n.resetMicHelp)
             }
 
-            ScrollView {
+            RoundedScrollView {
                 VStack(spacing: 3) {
                     if model.mics.isEmpty {
                         Text(L10n.noMicrophonesFound)
@@ -254,7 +254,7 @@ extension NotchView {
             .padding(.horizontal, 9).padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.07)))
 
-            ScrollView {
+            RoundedScrollView {
                 LazyVStack(spacing: 4) {
                     if model.filteredLibrary.isEmpty {
                         Text(!model.librarySearch.isEmpty ? L10n.noMatchingRecordings

@@ -377,6 +377,11 @@ enum L10n {
     static var copyTitle: String { tr(id: "Salin", en: "Copy") }
     static var saveTxtTitle: String { tr(id: "Simpan .txt", en: "Save .txt") }
     static var redoTitle: String { tr(id: "Ulangi", en: "Redo") }
+    static var redoConfirmPrompt: String { tr(id: "Ulangi transkrip?", en: "Redo transcript?") }
+    static var redoConfirmHelp: String {
+        tr(id: "Mulai ulang transkrip dari awal (hasil lama diganti)",
+           en: "Re-run transcription from scratch (replaces current result)")
+    }
     static var searchTranscriptPlaceholder: String {
         tr(id: "Cari kata di transkrip", en: "Search transcript")
     }
@@ -439,6 +444,8 @@ enum L10n {
         playing ? tr(id: "Jeda pemutaran", en: "Pause playback")
                 : tr(id: "Putar rekaman", en: "Play recording")
     }
+    static var skipBackwardA11y: String { tr(id: "Mundur 5 detik", en: "Back 5 seconds") }
+    static var skipForwardA11y: String { tr(id: "Maju 5 detik", en: "Forward 5 seconds") }
     static func playbackSpeedA11y(_ rate: Float) -> String {
         let rateText = rate == 1.0 ? "1" : rate == 1.5 ? "1.5" : "2"
         return tr(id: "Kecepatan putar \(rateText) kali", en: "Playback speed \(rateText)x")

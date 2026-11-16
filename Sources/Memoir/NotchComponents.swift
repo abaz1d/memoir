@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Animasi gelombang: bergerak cepat dan tinggi saat merekam, rata dan pelan saat diam.
@@ -251,5 +252,179 @@ private struct FlagMarkerShape: Shape {
         path.addLine(to: p(7, 22))
         path.closeSubpath()
         return path
+    }
+}
+
+// MARK: - Scrollbar macOS rounded (selalu tampil saat bisa di-scroll)
+
+/// ScrollView vertikal dengan jalur & thumb scrollbar rounded bergaya macOS yang menempel di sisi kanan.
+struct RoundedScrollView<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    @State private var spaceID = UUID()
+    @State private var viewportHeight: CGFloat = 0
+    @State private var contentFrame: CGRect = .zero
+    @State private var hovered = false
+    @State private var dragGrabOffset: CGFloat?
+    @State private var bridge = ScrollViewBridge()
+
+    private var maxScroll: CGFloat { max(contentFrame.height - viewportHeight, 0) }
+    private var scrollable: Bool { viewportHeight > 1 && maxScroll > 1 }
+    private var thumbRatio: CGFloat {
+        guard scrollable else { return 1 }
+        return min(max(viewportHeight / max(contentFrame.height, 1), 0), 1)
+    }
+    private var progress: CGFloat {
+        guard scrollable else { return 0 }
+        return min(max(-contentFrame.minY / maxScroll, 0), 1)
+    }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: ScrollContentFrameKey.self,
+                        value: geo.frame(in: .named(spaceID))
+                    )
+                }
+            )
+            .background(ScrollViewFinder(bridge: bridge).frame(width: 0, height: 0))
+        }
+        .scrollIndicators(.never)
+        .coordinateSpace(name: spaceID)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: ScrollViewportHeightKey.self, value: geo.size.height)
+            }
+        )
+        .onPreferenceChange(ScrollViewportHeightKey.self) { h in
+            if abs(viewportHeight - h) > 0.5 { viewportHeight = h }
+        }
+        .onPreferenceChange(ScrollContentFrameKey.self) { frame in
+            if abs(contentFrame.minY - frame.minY) > 0.2 || abs(contentFrame.height - frame.height) > 0.5 {
+                contentFrame = frame
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if scrollable {
+                scrollbarTrack
+                    .padding(.trailing, 2)
+                    .padding(.vertical, 4)
+            }
+        }
+    }
+
+    private var scrollbarTrack: some View {
+        let dragging = dragGrabOffset != nil
+        let trackWidth: CGFloat = (hovered || dragging) ? 8 : 7
+        let inset: CGFloat = 1
+        let thumbWidth = trackWidth - inset * 2
+
+        return GeometryReader { geo in
+            let availH = max(geo.size.height - inset * 2, 1)
+            let thumbH = min(max(availH * thumbRatio, 24), availH)
+            let travel = max(availH - thumbH, 0)
+            let thumbY = inset + progress * travel
+
+            ZStack(alignment: .top) {
+                Capsule()
+                    .fill(Color.white.opacity(hovered || dragging ? 0.14 : 0.09))
+                    .frame(width: trackWidth)
+                Capsule()
+                    .fill(Color.white.opacity(dragging ? 0.65 : (hovered ? 0.50 : 0.36)))
+                    .frame(width: thumbWidth, height: thumbH)
+                    .offset(y: thumbY)
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .trailing)
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        if dragGrabOffset == nil {
+                            let inThumb = value.startLocation.y >= thumbY && value.startLocation.y <= thumbY + thumbH
+                            dragGrabOffset = inThumb ? (value.startLocation.y - thumbY) : (thumbH / 2)
+                        }
+                        let targetTop = min(max(value.location.y - inset - (dragGrabOffset ?? 0), 0), travel)
+                        let nextProgress = travel > 0 ? targetTop / travel : 0
+                        bridge.scroll(toProgress: nextProgress)
+                    }
+                    .onEnded { _ in
+                        dragGrabOffset = nil
+                    }
+            )
+        }
+        .frame(width: 12)
+        .frame(maxHeight: .infinity)
+    }
+}
+
+private struct ScrollViewportHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+private struct ScrollContentFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
+private final class ScrollViewBridge {
+    @MainActor weak var scrollView: NSScrollView?
+
+    @MainActor
+    func scroll(toProgress t: CGFloat) {
+        guard let scrollView, let doc = scrollView.documentView else { return }
+        let clip = scrollView.contentView
+        let vis = scrollView.documentVisibleRect
+        let docBounds = doc.bounds
+        let maxScroll = max(docBounds.height - vis.height, 0)
+        guard maxScroll > 0 else { return }
+
+        let clamped = min(max(t, 0), 1)
+        let newY = doc.isFlipped
+            ? docBounds.minY + clamped * maxScroll
+            : docBounds.maxY - vis.height - clamped * maxScroll
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: newY))
+        scrollView.reflectScrolledClipView(clip)
+    }
+}
+
+private struct ScrollViewFinder: NSViewRepresentable {
+    let bridge: ScrollViewBridge
+    func makeNSView(context: Context) -> ScrollProbeView { ScrollProbeView(bridge: bridge) }
+    func updateNSView(_ view: ScrollProbeView, context: Context) { view.attachIfNeeded() }
+}
+
+private final class ScrollProbeView: NSView {
+    let bridge: ScrollViewBridge
+
+    init(bridge: ScrollViewBridge) {
+        self.bridge = bridge
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        attachIfNeeded()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        attachIfNeeded()
+    }
+
+    func attachIfNeeded() {
+        guard let scrollView = enclosingScrollView else { return }
+        if scrollView.hasVerticalScroller { scrollView.hasVerticalScroller = false }
+        if bridge.scrollView !== scrollView { bridge.scrollView = scrollView }
     }
 }
