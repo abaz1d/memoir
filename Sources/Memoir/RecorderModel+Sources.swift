@@ -52,7 +52,7 @@ extension RecorderModel {
                     self.openedApp = nil
                 }
                 self.pruneThumbnails()
-                self.refreshThumbnails()
+                self.refreshThumbnails(force: promptIfNeeded)
                 if let selected = self.selectedSource, !self.isAvailable(selected) { self.selectedSource = nil }
             } catch {
                 self.displays = []
@@ -161,25 +161,37 @@ extension RecorderModel {
 
     func thumbnail(_ source: SourceID) -> NSImage? { thumbnails[Self.thumbKey(source)] }
 
-    /// Ambil gambar kecil tiap layar & jendela (macOS 14+). Dibatasi supaya tidak terus-menerus.
-    private func refreshThumbnails() {
+    func cancelThumbnails() {
+        thumbTask?.cancel()
+        thumbTask = nil
+    }
+
+    /// Ambil gambar kecil hanya untuk sumber yang sedang tampil (macOS 14+). Dibatasi supaya hemat CPU/GPU.
+    func refreshThumbnails(force: Bool = false) {
         guard #available(macOS 14.0, *) else { return }
-        guard Date().timeIntervalSince(thumbsAt) > 1.5 else { return }
+        guard expanded, phase == .idle else { return }
+        guard force || Date().timeIntervalSince(thumbsAt) > 5.0 else { return }
         thumbsAt = Date()
         thumbTask?.cancel()
         let displays = self.displays
         let apps = self.apps
+        let tab = self.pickerTab
+        let openedPID = self.openedApp
         let me = shareable?.applications.filter { $0.bundleIdentifier == Bundle.main.bundleIdentifier } ?? []
         thumbTask = Task {
-            for item in displays {
-                if Task.isCancelled { return }
-                let filter = SCContentFilter(display: item.display, excludingApplications: me, exceptingWindows: [])
-                let size = CGSize(width: item.display.width, height: item.display.height)
-                if let image = await Self.snapshot(filter, size: size) {
-                    thumbnails[Self.thumbKey(.display(item.id))] = image
+            if tab == .screens {
+                for item in displays {
+                    if Task.isCancelled { return }
+                    let filter = SCContentFilter(display: item.display, excludingApplications: me, exceptingWindows: [])
+                    let size = CGSize(width: item.display.width, height: item.display.height)
+                    if let image = await Self.snapshot(filter, size: size) {
+                        thumbnails[Self.thumbKey(.display(item.id))] = image
+                    }
                 }
+                return
             }
-            for app in apps {
+
+            if let openedPID, let app = apps.first(where: { $0.id == openedPID }) {
                 for window in app.windows {
                     if Task.isCancelled { return }
                     let filter = SCContentFilter(desktopIndependentWindow: window.window)
@@ -187,8 +199,19 @@ extension RecorderModel {
                         thumbnails[Self.thumbKey(.window(window.id))] = image
                     }
                 }
-                // Kartu aplikasi memakai gambar jendela terbesarnya.
                 if let biggest = Self.biggestWindow(app), let image = thumbnails[Self.thumbKey(.window(biggest.id))] {
+                    thumbnails[Self.thumbKey(.app(app.id))] = image
+                }
+                return
+            }
+
+            // Grid aplikasi utama: cukup 1 jendela terbesar per aplikasi.
+            for app in apps {
+                if Task.isCancelled { return }
+                guard let biggest = Self.biggestWindow(app) else { continue }
+                let filter = SCContentFilter(desktopIndependentWindow: biggest.window)
+                if let image = await Self.snapshot(filter, size: biggest.window.frame.size) {
+                    thumbnails[Self.thumbKey(.window(biggest.id))] = image
                     thumbnails[Self.thumbKey(.app(app.id))] = image
                 }
             }
@@ -199,7 +222,7 @@ extension RecorderModel {
     private static func snapshot(_ filter: SCContentFilter, size: CGSize) async -> NSImage? {
         guard size.width > 1, size.height > 1 else { return nil }
         let config = SCStreamConfiguration()
-        let width = 360.0
+        let width = 280.0
         config.width = Int(width)
         config.height = max(Int(width * size.height / size.width), 2)
         config.showsCursor = false

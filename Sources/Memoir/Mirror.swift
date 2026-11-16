@@ -18,7 +18,7 @@ final class MirrorCamera: @unchecked Sendable {
             if !configured {
                 configured = true
                 session.beginConfiguration()
-                session.sessionPreset = .high
+                session.sessionPreset = session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .medium
                 if let device = Self.frontCamera(),
                    let input = try? AVCaptureDeviceInput(device: device),
                    session.canAddInput(input) {

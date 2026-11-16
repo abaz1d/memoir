@@ -183,9 +183,17 @@ final class RecorderModel: ObservableObject {
     @Published var displays: [DisplayItem] = []
     @Published var apps: [AppItem] = []
     @Published var selectedSource: SourceID?
-    @Published var pickerTab: PickerTab = .apps
+    @Published var pickerTab: PickerTab = .apps {
+        didSet {
+            if expanded && phase == .idle && mode == .tab { refreshThumbnails(force: true) }
+        }
+    }
     /// Aplikasi yang sedang dibuka (menampilkan jendela & tabnya).
-    @Published var openedApp: pid_t?
+    @Published var openedApp: pid_t? {
+        didSet {
+            if openedApp != nil, expanded && phase == .idle && mode == .tab { refreshThumbnails(force: true) }
+        }
+    }
     /// Thumbnail live per sumber (kunci: `thumbKey`).
     @Published var thumbnails: [String: NSImage] = [:]
     /// Tab per browser (bundle ID), dikirim ekstensi Memoir lewat bridge.
@@ -222,7 +230,10 @@ final class RecorderModel: ObservableObject {
 
     // Diisi oleh NotchController.
     @Published var expanded = false {
-        didSet { updateMicPreview() }
+        didSet {
+            updateMicPreview()
+            if !expanded { cancelThumbnails() }
+        }
     }
     @Published var hasNotch = false
     @Published var notchSize = CGSize(width: 190, height: 32)

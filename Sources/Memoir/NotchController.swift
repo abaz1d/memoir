@@ -103,10 +103,10 @@ final class NotchController {
             }
         }) { mouseMonitors.append(globalClick) }
 
-        let idle = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+        let idle = Timer(timeInterval: 4.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
-        idle.tolerance = 0.5
+        idle.tolerance = 2.0
         RunLoop.main.add(idle, forMode: .common)
         idleTimer = idle
     }
