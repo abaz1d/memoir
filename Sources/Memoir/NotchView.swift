@@ -7,9 +7,16 @@ private struct PageHeightKey: PreferenceKey {
     }
 }
 
+private struct MeasuredExpandedHeight: Equatable {
+    let key: NotchLayoutKey
+    let height: CGFloat
+}
+
 private struct ExpandedHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+    static var defaultValue: MeasuredExpandedHeight?
+    static func reduce(value: inout MeasuredExpandedHeight?, nextValue: () -> MeasuredExpandedHeight?) {
+        value = nextValue() ?? value
+    }
 }
 
 private struct PipPreviewView: View {
@@ -63,9 +70,12 @@ struct NotchView: View {
                     .frame(width: size.width, alignment: .top)
                     .fixedSize(horizontal: false, vertical: true)
                     .background(GeometryReader { geo in
-                        Color.clear.preference(key: ExpandedHeightKey.self, value: geo.size.height)
+                        Color.clear.preference(key: ExpandedHeightKey.self,
+                                               value: MeasuredExpandedHeight(key: model.layoutKey, height: geo.size.height))
                     })
-                    .onPreferenceChange(ExpandedHeightKey.self) { model.recordMeasuredHeight($0) }
+                    .onPreferenceChange(ExpandedHeightKey.self) { measured in
+                        if let measured { model.recordMeasuredHeight(measured.height, for: measured.key) }
+                    }
                     .transition(Motion.panelContent)
                 if model.hasNotch {
                     NetworkStatsView(monitor: model.network, notchWidth: model.notchSize.width,
@@ -100,6 +110,7 @@ struct NotchView: View {
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
         .animation(Motion.spring, value: model.layoutKey)
+        .animation(Motion.spring, value: model.expandedSize.height)
         .animation(Motion.spring, value: model.pickerTab)
         .animation(Motion.spring, value: model.openedApp)
         .animation(Motion.spring, value: model.showsPreview)

@@ -505,11 +505,11 @@ final class RecorderModel: ObservableObject {
                        language: language)
     }
 
-    func recordMeasuredHeight(_ height: CGFloat) {
+    func recordMeasuredHeight(_ height: CGFloat, for key: NotchLayoutKey? = nil) {
         guard height > 40 else { return }
-        let key = layoutKey
-        if let existing = measuredHeights[key], abs(existing - height) <= 0.5 { return }
-        measuredHeights[key] = height
+        let targetKey = key ?? layoutKey
+        if let existing = measuredHeights[targetKey], abs(existing - height) <= 0.5 { return }
+        measuredHeights[targetKey] = height
     }
 
     var expandedSize: CGSize {
@@ -532,7 +532,7 @@ final class RecorderModel: ObservableObject {
             let tray: CGFloat = isAnnotating ? 48 : 0
             switch mode {
             case .tab: body = 572 + tray
-            case .voiceMemo: body = 258 + micListHeight + (selectedMicIDs.count > 1 ? 30 : 0) + tray
+            case .voiceMemo: body = 348 + micListHeight + (selectedMicIDs.count > 1 ? 30 : 0) + tray
             }
         case .countdown: body = 160
         case .waiting: body = 196
