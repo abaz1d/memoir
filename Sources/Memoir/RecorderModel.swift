@@ -82,6 +82,7 @@ final class RecorderModel: ObservableObject {
     @Published var showingMirror = false {
         didSet {
             if showingMirror { showingLibrary = false; showingSettings = false }
+            else { MirrorCamera.shared.stopNow() }
             updateAutoPin(active: showingMirror, flag: &mirrorAutoPinned)
             updateMicPreview()
         }
