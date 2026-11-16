@@ -45,6 +45,8 @@ struct NotchView: View {
     @ObservedObject var model: RecorderModel
     /// File yang sedang dikonfirmasi untuk dihapus dari daftar rekaman.
     @State var confirmDelete: URL?
+    @State var sourceZoom = SourceZoomState()
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State private var confirmDiscard = false
     @State private var pageHeights: [RecordingMode: CGFloat] = [:]
 

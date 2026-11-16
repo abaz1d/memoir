@@ -1,9 +1,98 @@
 import SwiftUI
 
+final class SourceZoomState {
+    var stageSize: CGSize = CGSize(width: 360, height: 280)
+    var appAnchor: UnitPoint = .center
+    var windowAnchor: UnitPoint = .center
+    var detailZoomsPast = false
+    var isTabSwitch = false
+}
+
+private enum PickerZoomRole { case grid, appDetail, windowDetail }
+
+private struct PickerZoomModifier: ViewModifier {
+    let role: PickerZoomRole
+    let active: Bool
+    let zoom: SourceZoomState
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        let scale: CGFloat
+        let anchor: UnitPoint
+        if !active || reduceMotion || zoom.isTabSwitch {
+            scale = 1
+            anchor = .center
+        } else {
+            switch role {
+            case .grid:
+                scale = 1.18
+                anchor = zoom.appAnchor
+            case .appDetail:
+                if zoom.detailZoomsPast {
+                    scale = 1.18
+                    anchor = zoom.windowAnchor
+                } else {
+                    scale = 0.72
+                    anchor = zoom.appAnchor
+                }
+            case .windowDetail:
+                scale = 0.72
+                anchor = zoom.windowAnchor
+            }
+        }
+        return content
+            .scaleEffect(scale, anchor: anchor)
+            .opacity(active ? 0 : 1)
+    }
+}
+
+private struct ZoomCardButton<Label: View>: View {
+    let zoom: SourceZoomState
+    let trackFrame: Bool
+    let action: (UnitPoint) -> Void
+    @ViewBuilder let label: () -> Label
+    @State private var rect: CGRect = .zero
+
+    var body: some View {
+        Button {
+            let size = zoom.stageSize
+            let anchor: UnitPoint
+            if trackFrame, size.width > 1, size.height > 1, !rect.isEmpty {
+                anchor = UnitPoint(
+                    x: min(max(rect.midX / size.width, 0.08), 0.92),
+                    y: min(max(rect.midY / size.height, 0.08), 0.92)
+                )
+            } else {
+                anchor = .center
+            }
+            action(anchor)
+        } label: {
+            label()
+        }
+        .background {
+            if trackFrame {
+                GeometryReader { geo in
+                    let frame = geo.frame(in: .named("pickerStage"))
+                    Color.clear
+                        .onAppear { rect = frame }
+                        .onChange(of: frame) { _, next in rect = next }
+                }
+            }
+        }
+    }
+}
+
 extension NotchView {
     // MARK: - Pilih sumber (gaya Discord: Aplikasi / Layar Penuh, kartu bergambar)
 
     private static let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+
+    private func zoomTransition(_ role: PickerZoomRole) -> AnyTransition {
+        .modifier(
+            active: PickerZoomModifier(role: role, active: true, zoom: sourceZoom, reduceMotion: reduceMotion),
+            identity: PickerZoomModifier(role: role, active: false, zoom: sourceZoom, reduceMotion: reduceMotion)
+        )
+    }
 
     var sourcePicker: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -24,17 +113,25 @@ extension NotchView {
                 if model.pickerTab == .screens {
                     screensGrid.transition(Motion.slide(from: .trailing))
                 } else if let app = model.openedAppItem, let window = model.openedWindowItem(in: app) {
-                    windowDetail(app, window: window).id(window.id).transition(Motion.slide(from: .trailing))
+                    windowDetail(app, window: window).id(window.id).transition(zoomTransition(.windowDetail))
                 } else if let app = model.openedAppItem {
-                    appDetail(app).id(app.id).transition(Motion.slide(from: .trailing))
+                    appDetail(app).id(app.id).transition(zoomTransition(.appDetail))
                 } else {
-                    appsGrid.transition(Motion.slide(from: .leading))
+                    appsGrid.transition(sourceZoom.isTabSwitch ? Motion.slide(from: .leading) : zoomTransition(.grid))
                 }
             }
             .frame(height: 280)
             .frame(maxWidth: .infinity)
             .surface(9)
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .coordinateSpace(name: "pickerStage")
+            .background {
+                GeometryReader { geo in
+                    Color.clear
+                        .onAppear { sourceZoom.stageSize = geo.size }
+                        .onChange(of: geo.size) { _, next in sourceZoom.stageSize = next }
+                }
+            }
 
             HStack(spacing: 5) {
                 Image(systemName: model.selectionLabel == nil ? "circle.dashed" : "checkmark.circle.fill")
@@ -52,6 +149,7 @@ extension NotchView {
     private func pickerTabButton(_ tab: PickerTab, title: String, icon: String) -> some View {
         let active = model.pickerTab == tab
         return Button {
+            sourceZoom.isTabSwitch = true
             model.pickerTab = tab
         } label: {
             HStack(spacing: 5) {
@@ -73,7 +171,7 @@ extension NotchView {
                 ForEach(model.displays) { item in
                     let id = SourceID.display(item.id)
                     sourceCard(selected: model.selectedSource == id, image: model.thumbnail(id),
-                               icon: symbol("display"), title: item.name) {
+                               icon: symbol("display"), title: item.name) { _ in
                         model.selectedSource = id
                     }
                 }
@@ -98,8 +196,15 @@ extension NotchView {
                     // Aplikasi dengan beberapa jendela / tab dibuka dulu; selain itu langsung dipilih.
                     sourceCard(selected: model.selectedSource.map { belongs($0, to: app) } ?? false,
                                image: model.thumbnail(id), icon: appIcon(app), title: app.name,
-                               badge: opens ? appBadge(app) : nil) {
-                        if opens { model.openedApp = app.id } else { model.selectedSource = id }
+                               badge: opens ? appBadge(app) : nil, trackZoom: opens) { anchor in
+                        if opens {
+                            sourceZoom.isTabSwitch = false
+                            sourceZoom.appAnchor = anchor
+                            sourceZoom.detailZoomsPast = false
+                            model.openedApp = app.id
+                        } else {
+                            model.selectedSource = id
+                        }
                     }
                 }
             }
@@ -152,6 +257,8 @@ extension NotchView {
 
         return VStack(alignment: .leading, spacing: 0) {
             detailHeader(backTitle: L10n.appsTab, icon: appIcon(app), title: app.name) {
+                sourceZoom.isTabSwitch = false
+                sourceZoom.detailZoomsPast = false
                 model.openedApp = nil
             }
 
@@ -161,7 +268,7 @@ extension NotchView {
                     LazyVGrid(columns: Self.gridColumns, spacing: 10) {
                         let whole = SourceID.app(app.id)
                         sourceCard(selected: model.selectedSource == whole, image: model.thumbnail(whole),
-                                   icon: appIcon(app), title: L10n.entireAppTitle(app.name)) {
+                                   icon: appIcon(app), title: L10n.entireAppTitle(app.name)) { _ in
                             model.selectedSource = whole
                         }
                         ForEach(app.windows) { window in
@@ -173,8 +280,16 @@ extension NotchView {
                             } ?? false)
                             sourceCard(selected: selected, image: model.thumbnail(id),
                                        icon: symbol("macwindow"), title: window.title,
-                                       badge: opens ? L10n.tabCountBadge(winTabs.count) : nil) {
-                                if opens { model.openedWindow = window.id } else { model.selectedSource = id }
+                                       badge: opens ? L10n.tabCountBadge(winTabs.count) : nil,
+                                       trackZoom: opens) { anchor in
+                                if opens {
+                                    sourceZoom.isTabSwitch = false
+                                    sourceZoom.windowAnchor = anchor
+                                    sourceZoom.detailZoomsPast = true
+                                    model.openedWindow = window.id
+                                } else {
+                                    model.selectedSource = id
+                                }
                             }
                         }
                     }
@@ -205,6 +320,8 @@ extension NotchView {
 
         return VStack(alignment: .leading, spacing: 0) {
             detailHeader(backTitle: app.name, icon: appIcon(app), title: window.title) {
+                sourceZoom.isTabSwitch = false
+                sourceZoom.detailZoomsPast = true
                 model.openedWindow = nil
             }
 
@@ -214,7 +331,7 @@ extension NotchView {
                     LazyVGrid(columns: Self.gridColumns, spacing: 10) {
                         let id = SourceID.window(window.id)
                         sourceCard(selected: model.selectedSource == id, image: model.thumbnail(id),
-                                   icon: symbol("macwindow"), title: L10n.thisWindowTitle) {
+                                   icon: symbol("macwindow"), title: L10n.thisWindowTitle) { _ in
                             model.selectedSource = id
                         }
                     }
@@ -304,8 +421,9 @@ extension NotchView {
 
     /// Kartu bergambar: thumbnail live di atas, ikon + nama di bawah.
     private func sourceCard(selected: Bool, image: NSImage?, icon: AnyView, title: String,
-                            badge: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+                            badge: String? = nil, trackZoom: Bool = false,
+                            action: @escaping (UnitPoint) -> Void) -> some View {
+        ZoomCardButton(zoom: sourceZoom, trackFrame: trackZoom, action: action) {
             VStack(alignment: .leading, spacing: 5) {
                 ZStack(alignment: .bottomTrailing) {
                     ZStack {

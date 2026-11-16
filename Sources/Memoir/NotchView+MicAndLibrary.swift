@@ -430,8 +430,27 @@ extension NotchView {
 private struct MicLevelMeter: View {
     let meter: AudioLevel
     let active: Bool
+    @State private var tracker = PeakTracker()
     @AppStorage("memoir.language") private var langRaw = AppLanguage.system.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private final class PeakTracker {
+        var peak: Double = 0
+        var holdUntil: Date = .distantPast
+        var lastDate: Date?
+
+        func update(level: Double, now: Date) -> Double {
+            let dt = min(max(now.timeIntervalSince(lastDate ?? now), 0), 0.2)
+            lastDate = now
+            if level >= peak {
+                peak = level
+                holdUntil = now.addingTimeInterval(0.45)
+            } else if now >= holdUntil {
+                peak = max(level, peak - dt * 0.65)
+            }
+            return peak
+        }
+    }
 
     var body: some View {
         let silentLabel = L10n.meterSilentLabel
@@ -440,15 +459,17 @@ private struct MicLevelMeter: View {
         // Dengan "Kurangi gerakan", meter tetap diperbarui (lebih jarang) supaya level tetap terbaca.
         TimelineView(.animation(minimumInterval: reduceMotion ? 0.2 : 1.0 / 30, paused: !active)) { ctx in
             Canvas { context, size in
-                // Referensi `ctx.date` memaksa SwiftUI Canvas menggambar ulang tiap tick TimelineView.
-                let _ = ctx.date
                 let level = Double(min(max(active ? meter.value : 0, 0), 1))
+                let peak = active ? tracker.update(level: level, now: ctx.date) : 0
                 let readoutWidth: CGFloat = 44
                 let barsWidth = max(size.width - readoutWidth - 6, 40)
-                let count = 24
+                let count = 30
                 let gap: CGFloat = 2
                 let barWidth = max((barsWidth - gap * CGFloat(count - 1)) / CGFloat(count), 1.5)
+                let corner = min(1.5, barWidth / 2)
                 let activeBars = Int((level * Double(count)).rounded(.up))
+                let peakBars = Int((peak * Double(count)).rounded(.up))
+                let peakIdx = peak > 0.03 ? min(max(peakBars - 1, 0), count - 1) : -1
                 let barHeight = min(size.height, 10)
                 let top = (size.height - barHeight) / 2
 
@@ -460,19 +481,22 @@ private struct MicLevelMeter: View {
                         width: barWidth,
                         height: barHeight
                     )
-                    let path = Path(roundedRect: rect, cornerRadius: barWidth / 2)
-                    let color: Color
-                    if i < activeBars && level > 0.02 {
-                        color = ratio > 0.85 ? .red : .white.opacity(0.85)
-                    } else {
-                        color = .white.opacity(0.12)
-                    }
-                    context.fill(path, with: .color(color))
+                    let path = Path(roundedRect: rect, cornerRadius: corner)
+                    let zone = Self.zoneColor(for: ratio)
+                    let isLit = (i < activeBars && level > 0.02) || i == peakIdx
+                    context.fill(path, with: .color(zone.opacity(isLit ? 0.95 : 0.14)))
                 }
 
                 let db = Int((level * 50 - 50).rounded())
                 let label = level < 0.03 ? silentLabel : "\(db) dB"
-                let labelColor: Color = level >= 0.85 ? .red : .white.opacity(level >= 0.08 ? 0.75 : 0.45)
+                let labelColor: Color
+                if level < 0.03 {
+                    labelColor = .white.opacity(0.45)
+                } else if level > 0.58 {
+                    labelColor = Self.zoneColor(for: level)
+                } else {
+                    labelColor = .white.opacity(0.8)
+                }
                 let resolved = context.resolve(
                     Text(label)
                         .font(.system(size: 10).monospacedDigit())
@@ -485,5 +509,13 @@ private struct MicLevelMeter: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.meterLevelA11y)
         .accessibilityValue(readout)
+    }
+
+    /// Skala warna studio dari kiri ke kanan: hijau aman -> kuning -> oranye -> merah klip.
+    private static func zoneColor(for ratio: Double) -> Color {
+        if ratio <= 0.58 { return Color(red: 0.22, green: 0.80, blue: 0.44) }
+        if ratio <= 0.76 { return Color(red: 0.96, green: 0.78, blue: 0.16) }
+        if ratio <= 0.90 { return Color(red: 0.98, green: 0.48, blue: 0.14) }
+        return Color(red: 0.96, green: 0.24, blue: 0.24)
     }
 }
