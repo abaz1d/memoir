@@ -160,13 +160,12 @@ struct SettingsPanel: View {
                         .padding(.top, 2)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 16)
+                .padding(.vertical, 14)
             }
-            // Mengisi sisa tinggi sampai footer: tidak ada celah kosong di atas footer.
-            .frame(maxHeight: .infinity)
+            // Tinggi dibatasi agar panel Settings ringkas dan isinya bisa di-scroll.
+            .frame(height: 360)
             .surface(9)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private var sectionDivider: some View {

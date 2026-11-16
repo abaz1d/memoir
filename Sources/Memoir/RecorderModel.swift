@@ -416,7 +416,9 @@ final class RecorderModel: ObservableObject {
         switch phase {
         case .idle where showingMirror:
             body = 380
-        case .idle where showingLibrary || showingSettings:
+        case .idle where showingSettings:
+            body = 450
+        case .idle where showingLibrary:
             body = 556
         case .idle:
             switch mode {
