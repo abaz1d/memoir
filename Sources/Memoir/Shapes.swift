@@ -176,7 +176,8 @@ struct NotchAuraBackground: View {
     var active: Bool
     var markFlash: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var openedAt: TimeInterval = 0
+    @State private var settled = false
+    @State private var settleTask: Task<Void, Never>?
 
     // Palet Gemini & 4 warna inti Google Sparkle.
     private static let geminiBlue = Color(red: 0x31 / 255.0, green: 0x86 / 255.0, blue: 0xFF / 255.0)
@@ -224,72 +225,66 @@ struct NotchAuraBackground: View {
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active || reduceMotion)) { ctx in
                 // Normalisasi fase ke [0, 2π) agar shader Metal tidak kehilangan presisi Float32.
                 let now = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
-                let sinceOpen = active ? max(now - openedAt, 0) : 99
-                // 0...0,9s penuh 4 warna Google agar jelas terlihat setelah spring terbuka, lalu meluruh 0,9...2,3s ke biru-ungu-cyan.
-                let rawFade = min(max((sinceOpen - 0.9) / 1.4, 0), 1)
-                let smoothFade = rawFade * rawFade * (3 - 2 * rawFade)
-                let launchBlend = (active && !reduceMotion && sinceOpen < 2.3) ? (1 - smoothFade) : 0
-
-                let spinLaunch = Self.cycleAngle(now, period: 2.2)
                 let spinOuter = Self.cycleAngle(now, period: 3.6)
                 let spinInner = 2.0 * .pi - Self.cycleAngle(now, period: 4.8)
 
-                // Pusat gradasi ikut mengorbit pelan (Lissajous) agar pendarnya mengalir organik di tiap sisi panel.
-                let cxOuter = reduceMotion ? 0.5 : 0.5 + 0.16 * sin(Self.cycleAngle(now, period: 5.2))
-                let cyOuter = reduceMotion ? 0.48 : 0.48 + 0.12 * cos(Self.cycleAngle(now, period: 4.1))
-                let cxInner = reduceMotion ? 0.5 : 0.5 + 0.14 * cos(Self.cycleAngle(now, period: 4.7))
-                let cyInner = reduceMotion ? 0.50 : 0.50 + 0.12 * sin(Self.cycleAngle(now, period: 6.3))
+                // Pusat gradasi mengorbit halus agar pendarnya hidup tapi tetap simetris di kedua sisi notch.
+                let cxOuter = reduceMotion ? 0.5 : 0.5 + 0.05 * sin(Self.cycleAngle(now, period: 5.2))
+                let cyOuter = reduceMotion ? 0.48 : 0.48 + 0.04 * cos(Self.cycleAngle(now, period: 4.1))
+                let cxInner = reduceMotion ? 0.5 : 0.5 + 0.04 * cos(Self.cycleAngle(now, period: 4.7))
+                let cyInner = reduceMotion ? 0.48 : 0.48 + 0.04 * sin(Self.cycleAngle(now, period: 6.3))
 
-                let waveOuter = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 3.2)))
-                let waveInner = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 4.8) + 1.4))
+                let waveOuter = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 3.6)))
+                let waveInner = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 5.4) + 1.4))
                 let boost = markFlash ? 0.18 : 0.0
-                let outerOpacity = min(0.58 + 0.26 * waveOuter + boost, 1.0)
-                let innerOpacity = min(0.48 + 0.24 * waveInner + boost, 1.0)
+                let outerOpacity = min(0.56 + 0.24 * waveOuter + boost, 1.0)
+                let innerOpacity = min(0.46 + 0.24 * waveInner + boost, 1.0)
+                let burstOpacity = (reduceMotion || settled) ? 0.0 : 1.0
+                let calmOpacity = (reduceMotion || settled) ? 1.0 : 0.0
 
                 // Render aura di resolusi 0.25x dalam buffer Metal tersendiri lalu upscale 4x (blur tetap halus, ringan di GPU).
                 ZStack {
-                    if launchBlend > 0.005 {
-                        smallShape
-                            .fill(AngularGradient(gradient: Self.outerGradient,
-                                                  center: UnitPoint(x: cxOuter, y: cyOuter),
-                                                  angle: .radians(spinLaunch)))
-                            .scaleEffect(x: 1.036 + 0.014 * launchBlend,
-                                         y: 1.028 + 0.012 * launchBlend,
-                                         anchor: .top)
-                            .blur(radius: 5.0)
-                            .opacity(active ? min(outerOpacity + 0.16, 1.0) * launchBlend : 0)
+                    // Fase muncul: 4 warna inti Google (#3186FF, #FC413D, #FFE432, #00B95C).
+                    smallShape
+                        .fill(AngularGradient(gradient: Self.outerGradient,
+                                              center: UnitPoint(x: cxOuter, y: cyOuter),
+                                              angle: .radians(spinOuter)))
+                        .scaleEffect(x: 1.032 + 0.014 * waveOuter,
+                                     y: 1.024 + 0.010 * waveOuter,
+                                     anchor: .top)
+                        .blur(radius: 5.2)
+                        .opacity(active ? outerOpacity * burstOpacity : 0)
 
-                        smallShape
-                            .fill(AngularGradient(gradient: Self.outerGradient,
-                                                  center: UnitPoint(x: cxInner, y: cyInner),
-                                                  angle: .radians(spinLaunch + 0.35)))
-                            .scaleEffect(x: 1.014, y: 1.012, anchor: .top)
-                            .blur(radius: 1.9)
-                            .opacity(active ? min(innerOpacity + 0.28, 1.0) * launchBlend : 0)
-                    }
+                    smallShape
+                        .fill(AngularGradient(gradient: Self.outerGradient,
+                                              center: UnitPoint(x: cxInner, y: cyInner),
+                                              angle: .radians(spinInner)))
+                        .scaleEffect(x: 1.012 + 0.008 * waveInner,
+                                     y: 1.012 + 0.008 * waveInner,
+                                     anchor: .top)
+                        .blur(radius: 2.1)
+                        .opacity(active ? innerOpacity * burstOpacity : 0)
 
-                    if launchBlend < 0.995 {
-                        let settled = 1 - launchBlend
-                        smallShape
-                            .fill(AngularGradient(gradient: Self.settledOuterGradient,
-                                                  center: UnitPoint(x: cxOuter, y: cyOuter),
-                                                  angle: .radians(spinOuter)))
-                            .scaleEffect(x: 1.032 + 0.014 * waveOuter,
-                                         y: 1.024 + 0.010 * waveOuter,
-                                         anchor: .top)
-                            .blur(radius: 5.5)
-                            .opacity(active ? outerOpacity * settled : 0)
+                    // Fase mengendap: pendar fluida Gemini biru-ungu-koral-cyan.
+                    smallShape
+                        .fill(AngularGradient(gradient: Self.settledOuterGradient,
+                                              center: UnitPoint(x: cxOuter, y: cyOuter),
+                                              angle: .radians(spinOuter)))
+                        .scaleEffect(x: 1.032 + 0.014 * waveOuter,
+                                     y: 1.024 + 0.010 * waveOuter,
+                                     anchor: .top)
+                        .blur(radius: 5.5)
+                        .opacity(active ? outerOpacity * calmOpacity : 0)
 
-                        smallShape
-                            .fill(AngularGradient(gradient: Self.settledInnerGradient,
-                                                  center: UnitPoint(x: cxInner, y: cyInner),
-                                                  angle: .radians(spinInner)))
-                            .scaleEffect(x: 1.012 + 0.009 * waveInner,
-                                         y: 1.012 + 0.009 * waveInner,
-                                         anchor: .top)
-                            .blur(radius: 2.25)
-                            .opacity(active ? innerOpacity * settled : 0)
-                    }
+                    smallShape
+                        .fill(AngularGradient(gradient: Self.settledInnerGradient,
+                                              center: UnitPoint(x: cxInner, y: cyInner),
+                                              angle: .radians(spinInner)))
+                        .scaleEffect(x: 1.011 + 0.008 * waveInner,
+                                     y: 1.011 + 0.008 * waveInner,
+                                     anchor: .top)
+                        .blur(radius: 2.25)
+                        .opacity(active ? innerOpacity * calmOpacity : 0)
                 }
                 .frame(width: glowW, height: glowH)
                 .padding(18)
@@ -317,7 +312,7 @@ struct NotchAuraBackground: View {
             // Umpan balik penanda momen: border gradasi mengikuti sudut rotasi shadow aura agar terasa continuity, tanpa garis di tepi atas kontainer.
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !markFlash || reduceMotion)) { ctx in
                 let now = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
-                let spin = Self.cycleAngle(now, period: 3.4)
+                let spin = Self.cycleAngle(now, period: 3.6)
                 shape
                     .stroke(AngularGradient(gradient: Self.outerGradient,
                                             center: UnitPoint(x: 0.5, y: 0.48),
@@ -341,10 +336,31 @@ struct NotchAuraBackground: View {
         .frame(width: width, height: height, alignment: .top)
         .allowsHitTesting(false)
         .onAppear {
-            if active { openedAt = Date.timeIntervalSinceReferenceDate }
+            if active && !reduceMotion { scheduleSettle() }
         }
         .onChange(of: active) { _, next in
-            if next { openedAt = Date.timeIntervalSinceReferenceDate }
+            settleTask?.cancel()
+            if next {
+                if !reduceMotion { scheduleSettle() }
+            } else {
+                // Reset ke state awal hanya setelah aura selesai fade-out supaya penutupan tidak berkedip.
+                settleTask = Task {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard !Task.isCancelled else { return }
+                    settled = false
+                }
+            }
+        }
+    }
+
+    private func scheduleSettle() {
+        settleTask?.cancel()
+        settleTask = Task {
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled, active else { return }
+            withAnimation(.easeInOut(duration: 1.3)) {
+                settled = true
+            }
         }
     }
 
