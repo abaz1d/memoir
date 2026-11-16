@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 @main
 enum MemoirMain {
@@ -22,10 +23,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var togglePanelItem: NSMenuItem?
     private var openFolderItem: NSMenuItem?
     private var quitItem: NSMenuItem?
+    private var menuBarSub: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         notch = NotchController(model: model)
-        setupStatusItem()
+        syncStatusItem(show: model.showMenuBarIcon)
+        menuBarSub = model.$showMenuBarIcon
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] show in
+                Task { @MainActor in self?.syncStatusItem(show: show) }
+            }
         NotificationCenter.default.addObserver(forName: .memoirLanguageChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.updateMenuTitles() }
         }
@@ -36,6 +44,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Selesaikan dan simpan rekaman dulu sebelum keluar.
         model.stop { NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
+    }
+
+    private func syncStatusItem(show: Bool) {
+        if show {
+            if statusItem == nil { setupStatusItem() }
+        } else if let item = statusItem {
+            NSStatusBar.system.removeStatusItem(item)
+            statusItem = nil
+            togglePanelItem = nil
+            openFolderItem = nil
+            quitItem = nil
+        }
     }
 
     private func setupStatusItem() {

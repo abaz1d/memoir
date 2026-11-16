@@ -131,6 +131,10 @@ final class RecorderModel: ObservableObject {
             applyHotKeys()
         }
     }
+    /// Tampilkan ikon Memoir di menu bar macOS.
+    @Published var showMenuBarIcon = Prefs.bool("memoir.menuBarIcon", default: true) {
+        didSet { Prefs.set("memoir.menuBarIcon", showMenuBarIcon) }
+    }
     /// Shortcut yang gagal didaftarkan (sudah dipakai aplikasi lain).
     @Published var failedShortcuts: [HotKeys.Action] = []
 

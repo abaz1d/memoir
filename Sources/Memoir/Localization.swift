@@ -590,6 +590,13 @@ enum L10n {
     static var settingsOpenFolder: String {
         tr(id: "Buka ~/Movies/Memoir", en: "Open ~/Movies/Memoir")
     }
+    static var settingsAppSection: String { tr(id: "Aplikasi", en: "App") }
+    static var settingsShowMenuBarIcon: String {
+        tr(id: "Ikon di menu bar", en: "Menu bar icon")
+    }
+    static var settingsShowMenuBarIconDetail: String {
+        tr(id: "Tampilkan ikon Memoir di menu bar macOS.", en: "Show the Memoir icon in the macOS menu bar.")
+    }
     static func footerCredit(_ version: String) -> String {
         tr(id: "Memoir \(version) · dibuat oleh Abdul Aziz",
            en: "Memoir \(version) · created by Abdul Aziz")

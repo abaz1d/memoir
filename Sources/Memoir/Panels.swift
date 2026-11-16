@@ -156,6 +156,21 @@ struct SettingsPanel: View {
                         .buttonStyle(.notch)
                     }
                     sectionDivider
+                    section(L10n.settingsAppSection) {
+                        toggle(L10n.settingsShowMenuBarIcon,
+                               detail: L10n.settingsShowMenuBarIconDetail,
+                               isOn: $model.showMenuBarIcon)
+                        Button { NSApp.terminate(nil) } label: {
+                            Label(L10n.menuQuit, systemImage: "power")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Capsule().fill(Color.red.opacity(0.24)))
+                        }
+                        .buttonStyle(.notch)
+                        .padding(.top, 2)
+                    }
+                    sectionDivider
                     // Versi & pembuat, diambil dari Info.plist.
                     Text(L10n.footerCredit(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
                         .font(.system(size: 10))
