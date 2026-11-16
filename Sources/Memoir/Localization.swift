@@ -175,6 +175,13 @@ enum L10n {
     static var resume: String { tr(id: "Lanjut", en: "Resume") }
     static var cancel: String { tr(id: "Batal", en: "Cancel") }
     static var delete: String { tr(id: "Hapus", en: "Delete") }
+    static var countdownPreparing: String { tr(id: "Bersiap merekam…", en: "Get ready to record…") }
+    static func countdownShort(_ seconds: Int) -> String {
+        tr(id: "Mulai \(seconds)d", en: "Start \(seconds)s")
+    }
+    static var countdownCancelledMessage: String {
+        tr(id: "Hitung mundur dibatalkan.", en: "Countdown cancelled.")
+    }
     static var discardRecordingA11y: String { tr(id: "Buang rekaman", en: "Discard recording") }
     static var discardRecordingHelp: String {
         tr(id: "Hentikan & buang rekaman tanpa menyimpan",
@@ -496,6 +503,16 @@ enum L10n {
     static var settingsIncludeNotchDetail: String {
         tr(id: "Panel Memoir terlihat di video Layar penuh.",
            en: "Show the Memoir panel in full-display recordings.")
+    }
+    static var settingsCountdownTitle: String {
+        tr(id: "Hitung mundur", en: "Countdown")
+    }
+    static var settingsCountdownDetail: String {
+        tr(id: "Jeda sebelum rekaman dimulai saat tombol rekam ditekan.",
+           en: "Delay before recording starts when you press record.")
+    }
+    static func countdownSeconds(_ seconds: Int) -> String {
+        tr(id: "\(seconds) dtk", en: "\(seconds)s")
     }
     static var settingsTranscriptSection: String { tr(id: "Transkrip", en: "Transcript") }
     static var settingsTranscriptModeTitle: String { tr(id: "Mode transkrip", en: "Transcription mode") }

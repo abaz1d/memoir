@@ -73,6 +73,21 @@ struct SettingsPanel: View {
                         toggle(L10n.settingsIncludeNotch,
                                detail: L10n.settingsIncludeNotchDetail,
                                isOn: $model.notchInRecording)
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(L10n.settingsCountdownTitle).font(.system(size: 12, weight: .medium))
+                                Text(L10n.settingsCountdownDetail)
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.white.opacity(0.5))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            SegmentedPill(options: CountdownDelay.allCases,
+                                          selection: $model.countdownDelay,
+                                          horizontalPadding: 7,
+                                          title: \.title)
+                        }
+                        .padding(.top, 2)
                     }
                     sectionDivider
                     section(L10n.settingsTranscriptSection) {

@@ -26,8 +26,17 @@ enum RecordingMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// `countdown` = hitung mundur sebelum rekaman dimulai.
 /// `waiting` = menunggu Anda klik "Rekam" di popup ekstensi Chrome.
-enum Phase { case idle, waiting, recording, saving }
+enum Phase { case idle, countdown, waiting, recording, saving }
+
+/// Jeda hitung mundur sebelum rekaman dimulai (0, 3, atau 5 detik).
+enum CountdownDelay: Int, CaseIterable, Identifiable {
+    case off = 0, three = 3, five = 5
+
+    var id: Int { rawValue }
+    var title: String { L10n.countdownSeconds(rawValue) }
+}
 
 /// Level suara terkini 0...1. Sengaja bukan ObservableObject: WaveView membacanya tiap frame.
 final class AudioLevel {

@@ -107,6 +107,8 @@ struct NotchView: View {
                 }
                 if model.phase == .saving || model.phase == .waiting {
                     ProgressView().controlSize(.small).scaleEffect(0.6)
+                } else if model.phase == .countdown {
+                    BlinkingDot(color: .orange, size: 8)
                 } else {
                     if model.isPaused {
                         Image(systemName: "pause.fill").font(.system(size: 9)).foregroundColor(.white.opacity(0.85))
@@ -160,6 +162,7 @@ struct NotchView: View {
                     .modifier(Pulse(active: true))
             } else {
                 Text(model.phase == .saving ? L10n.savingShort
+                     : model.phase == .countdown ? L10n.countdownShort(model.countdownRemaining)
                      : model.phase == .waiting ? L10n.checkBrowser(model.activeBrowserName)
                      : model.elapsedText)
                     .foregroundColor(.white)
@@ -206,6 +209,7 @@ struct NotchView: View {
                     } else {
                         idleContent.transition(.opacity)
                     }
+                case .countdown: countdownContent
                 case .waiting: waitingContent
                 case .recording: recordingContent
                 case .saving: savingContent
@@ -520,6 +524,26 @@ struct NotchView: View {
         }
         .accessibilityLabel(L10n.markMomentA11y)
         .help(L10n.markMomentHelp)
+    }
+
+    private var countdownContent: some View {
+        VStack(spacing: 12) {
+            Text("\(model.countdownRemaining)")
+                .font(.system(size: 36, weight: .bold).monospacedDigit())
+                .foregroundColor(.white)
+                .contentTransition(.numericText())
+                .animation(.easeOut(duration: 0.2), value: model.countdownRemaining)
+            Text(L10n.countdownPreparing)
+                .font(.system(size: 12))
+                .foregroundColor(.white.opacity(0.65))
+            NotchActionButton(fill: Color.white.opacity(0.18)) {
+                model.stop()
+            } label: {
+                Text(L10n.cancel).font(.system(size: 13, weight: .semibold))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 6)
     }
 
     private var savingContent: some View {

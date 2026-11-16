@@ -97,6 +97,12 @@ final class RecorderModel: ObservableObject {
     @Published var notchInRecording = Prefs.bool("memoir.notchInRecording") {
         didSet { Prefs.set("memoir.notchInRecording", notchInRecording) }
     }
+    /// Jeda hitung mundur sebelum rekaman dimulai (0, 3, atau 5 detik).
+    @Published var countdownDelay: CountdownDelay = Prefs.raw("memoir.countdown", default: .off) {
+        didSet { Prefs.set("memoir.countdown", countdownDelay.rawValue) }
+    }
+    /// Sisa detik hitung mundur saat `phase == .countdown`.
+    @Published var countdownRemaining = 0
     /// Mode transkrip (Akurat / Cepat); dibaca WhisperEngine saat transkrip berikutnya dimulai.
     @Published var transcriptMode: TranscriptMode = Prefs.bool("memoir.transcriptFast") ? .cepat : .akurat {
         didSet { Prefs.set("memoir.transcriptFast", transcriptMode == .cepat) }
@@ -231,6 +237,7 @@ final class RecorderModel: ObservableObject {
     var isStartingTabMic = false
     private var lateMicEngine: CaptureEngine?
     private var lateMicOffset: Double = 0
+    private var countdownTask: Task<Void, Never>?
     let engine = CaptureEngine()
     var timer: Timer?
     /// Mode aplikasi: mengikuti jendela depan aplikasi selama merekam.
@@ -416,6 +423,7 @@ final class RecorderModel: ObservableObject {
             case .tab: body = 572
             case .voiceMemo: body = 258 + micListHeight + (selectedMicIDs.count > 1 ? 30 : 0)
             }
+        case .countdown: body = 160
         case .waiting: body = 196
         case .recording, .saving:
             body = 150 + (mutedSpeech ? 42 : 0) + (showsPreview ? 302 : 0)
@@ -495,7 +503,7 @@ final class RecorderModel: ObservableObject {
         case .toggleRecord:
             switch phase {
             case .idle: start()
-            case .waiting, .recording: stop()
+            case .countdown, .waiting, .recording: stop()
             case .saving: break
             }
         case .togglePause:
@@ -589,11 +597,49 @@ final class RecorderModel: ObservableObject {
 
     func start() {
         guard phase == .idle, !isStarting else { return }
-        isStarting = true
-        let mode = self.mode
         message = nil
         showingLibrary = false
         showingMirror = false
+
+        // Validasi sumber / mic lebih dulu supaya tidak menghitung mundur sebelum gagal.
+        if mode == .tab {
+            guard let selected = selectedSource, isAvailable(selected) else {
+                message = L10n.selectSourceFirstMessage
+                return
+            }
+        } else {
+            let ids = selectedMicIDs.filter { id in mics.contains { $0.id == id } }
+            guard !ids.isEmpty else {
+                message = L10n.selectAtLeastOneMicMessage
+                return
+            }
+        }
+
+        let delay = countdownDelay.rawValue
+        if delay > 0 {
+            countdownTask?.cancel()
+            countdownRemaining = delay
+            withAnimation(Motion.spring) { phase = .countdown }
+            countdownTask = Task { [weak self] in
+                for step in stride(from: delay, through: 1, by: -1) {
+                    guard !Task.isCancelled, let self, self.phase == .countdown else { return }
+                    self.countdownRemaining = step
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                guard !Task.isCancelled, let self, self.phase == .countdown else { return }
+                self.countdownTask = nil
+                self.countdownRemaining = 0
+                self.beginRecording()
+            }
+            return
+        }
+        beginRecording()
+    }
+
+    private func beginRecording() {
+        guard (phase == .idle || phase == .countdown), !isStarting else { return }
+        isStarting = true
+        let mode = self.mode
 
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyy-MM-dd HH.mm.ss"
@@ -626,6 +672,7 @@ final class RecorderModel: ObservableObject {
                 switch mode {
                 case .tab:
                     guard let selected = selectedSource, isAvailable(selected) else {
+                        phase = .idle
                         message = L10n.selectSourceFirstMessage
                         return
                     }
@@ -636,6 +683,7 @@ final class RecorderModel: ObservableObject {
                         return
                     }
                     guard let capture = await liveCaptureTarget(for: selected, video: !onlyAudio) else {
+                        phase = .idle
                         message = L10n.sourceNotFoundMessage
                         return
                     }
@@ -650,11 +698,13 @@ final class RecorderModel: ObservableObject {
 
                 case .voiceMemo:
                     guard micGranted else {
+                        phase = .idle
                         message = L10n.micPermissionVoiceMemoMessage
                         return
                     }
                     let ids = selectedMicIDs.filter { id in mics.contains { $0.id == id } }
                     guard !ids.isEmpty else {
+                        phase = .idle
                         message = L10n.selectAtLeastOneMicMessage
                         return
                     }
@@ -702,6 +752,16 @@ final class RecorderModel: ObservableObject {
     func stop(completion: (() -> Void)? = nil) {
         if let completion { stopCompletions.append(completion) }
 
+        // Batalkan hitung mundur sebelum rekaman dimulai.
+        if phase == .countdown {
+            countdownTask?.cancel()
+            countdownTask = nil
+            countdownRemaining = 0
+            message = L10n.countdownCancelledMessage
+            withAnimation(Motion.spring) { phase = .idle }
+            flushStopCompletions()
+            return
+        }
         // Masih menunggu konfirmasi di Chrome: batalkan.
         if phase == .waiting {
             if let session = tabSession { bridge.cancel(requestID: session.requestID) }
@@ -773,7 +833,7 @@ final class RecorderModel: ObservableObject {
 
     /// Hentikan rekaman tanpa menyimpan hasil (dibuang). Berlaku untuk mode Online maupun Offline.
     func discard() {
-        if phase == .waiting {
+        if phase == .waiting || phase == .countdown {
             stop()
             return
         }
@@ -809,6 +869,8 @@ final class RecorderModel: ObservableObject {
     }
 
     func invalidateTimers() {
+        countdownTask?.cancel()
+        countdownTask = nil
         tabTimeout?.cancel()
         tabTimeout = nil
         timer?.invalidate()

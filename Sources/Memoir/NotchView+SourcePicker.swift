@@ -76,7 +76,7 @@ extension NotchView {
                     }
                 }
             }
-            .padding(8)
+            .padding(.leading, 8).padding(.vertical, 8).padding(.trailing, 4)
         }
     }
 
@@ -101,7 +101,7 @@ extension NotchView {
                     }
                 }
             }
-            .padding(8)
+            .padding(.leading, 8).padding(.vertical, 8).padding(.trailing, 4)
         }
     }
 
@@ -166,7 +166,7 @@ extension NotchView {
                         }
                     }
                 }
-                .padding(8)
+                .padding(.leading, 8).padding(.vertical, 8).padding(.trailing, 4)
             }
         }
     }

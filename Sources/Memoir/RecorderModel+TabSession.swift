@@ -10,6 +10,7 @@ extension RecorderModel {
         guard bridge.requestCapture(bundleID: bundleID, tabID: tabID, requestID: requestID,
                                     fileURL: part, audioOnly: audioOnly,
                                     maxHeight: resolution.tabMaxHeight) else {
+            phase = .idle
             message = L10n.browserNotConnectedMessage
             return
         }
