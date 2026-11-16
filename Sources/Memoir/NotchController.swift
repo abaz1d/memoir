@@ -268,7 +268,16 @@ final class ScreenFlash {
     func show(on screen: NSScreen, belowWindowNumber notchWindowNumber: Int) {
         token += 1
         let current = token
-        let window = self.window ?? makeWindow()
+        let topRadius: CGFloat = screen.safeAreaInsets.top > 0
+            ? max(12, (screen.safeAreaInsets.top * 0.48).rounded())
+            : 0
+        let bottomRadius: CGFloat = 0
+        let content = ScreenFlashView(topRadius: topRadius, bottomRadius: bottomRadius)
+
+        let window = self.window ?? makeWindow(rootView: content)
+        if let hosting = window.contentView as? ZeroSafeAreaHostingView<ScreenFlashView> {
+            hosting.rootView = content
+        }
         self.window = window
         window.setFrame(screen.frame, display: true)
         window.alphaValue = 0
@@ -291,7 +300,7 @@ final class ScreenFlash {
         }
     }
 
-    private func makeWindow() -> ScreenFlashWindow {
+    private func makeWindow(rootView: ScreenFlashView) -> ScreenFlashWindow {
         let window = ScreenFlashWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -301,12 +310,14 @@ final class ScreenFlash {
         window.sharingType = .none
         window.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        window.contentView = ZeroSafeAreaHostingView(rootView: ScreenFlashView())
+        window.contentView = ZeroSafeAreaHostingView(rootView: rootView)
         return window
     }
 }
 
 private struct ScreenFlashView: View {
+    let topRadius: CGFloat
+    let bottomRadius: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -316,12 +327,17 @@ private struct ScreenFlashView: View {
             let gradient = AngularGradient(gradient: NotchAuraBackground.outerGradient,
                                            center: UnitPoint(x: 0.5, y: 0.48),
                                            angle: angle)
+            let borderShape = UnevenRoundedRectangle(topLeadingRadius: topRadius,
+                                                     bottomLeadingRadius: bottomRadius,
+                                                     bottomTrailingRadius: bottomRadius,
+                                                     topTrailingRadius: topRadius,
+                                                     style: .continuous)
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                borderShape
                     .strokeBorder(gradient, lineWidth: 10)
                     .blur(radius: 8)
                     .opacity(0.6)
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                borderShape
                     .strokeBorder(gradient, lineWidth: 4)
             }
         }

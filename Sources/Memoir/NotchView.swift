@@ -19,6 +19,71 @@ private struct ExpandedHeightKey: PreferenceKey {
     }
 }
 
+private struct OpenInNewIcon: Shape {
+    func path(in r: CGRect) -> Path {
+        let w = r.width, h = r.height
+        var p = Path()
+        // Kotak dengan sisi kanan-atas terbuka.
+        p.move(to: CGPoint(x: 0.52 * w, y: 0.16 * h))
+        p.addLine(to: CGPoint(x: 0.24 * w, y: 0.16 * h))
+        p.addQuadCurve(to: CGPoint(x: 0.16 * w, y: 0.24 * h), control: CGPoint(x: 0.16 * w, y: 0.16 * h))
+        p.addLine(to: CGPoint(x: 0.16 * w, y: 0.76 * h))
+        p.addQuadCurve(to: CGPoint(x: 0.24 * w, y: 0.84 * h), control: CGPoint(x: 0.16 * w, y: 0.84 * h))
+        p.addLine(to: CGPoint(x: 0.76 * w, y: 0.84 * h))
+        p.addQuadCurve(to: CGPoint(x: 0.84 * w, y: 0.76 * h), control: CGPoint(x: 0.84 * w, y: 0.84 * h))
+        p.addLine(to: CGPoint(x: 0.84 * w, y: 0.48 * h))
+        // Panah mengarah keluar ke kanan atas.
+        p.move(to: CGPoint(x: 0.46 * w, y: 0.54 * h))
+        p.addLine(to: CGPoint(x: 0.84 * w, y: 0.16 * h))
+        p.move(to: CGPoint(x: 0.62 * w, y: 0.16 * h))
+        p.addLine(to: CGPoint(x: 0.84 * w, y: 0.16 * h))
+        p.addLine(to: CGPoint(x: 0.84 * w, y: 0.38 * h))
+        return p
+    }
+}
+
+private struct GlassOpenOrb: View {
+    var body: some View {
+        let icon = OpenInNewIcon()
+            .stroke(Color.white,
+                    style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+            .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+            .frame(width: 21, height: 21)
+            .frame(width: 48, height: 48)
+
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer {
+                icon
+                    .glassEffect(.clear.interactive(), in: .circle)
+            }
+            .materialActiveAppearance(.active)
+            .environment(\.controlActiveState, .key)
+        } else if #available(macOS 15.0, *) {
+            fallbackOrb(icon)
+                .materialActiveAppearance(.active)
+        } else {
+            fallbackOrb(icon)
+        }
+        #else
+        fallbackOrb(icon)
+        #endif
+    }
+
+    private func fallbackOrb(_ icon: some View) -> some View {
+        icon
+            .background(.ultraThinMaterial, in: Circle())
+            .overlay(
+                Circle().strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.12), .white.opacity(0.32)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 1
+                )
+            )
+            .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+    }
+}
+
 private struct PipPreviewView: View {
     @ObservedObject var buffer: PreviewBuffer
     let iconSize: CGFloat
@@ -48,6 +113,7 @@ struct NotchView: View {
     @State var sourceZoom = SourceZoomState()
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State private var confirmDiscard = false
+    @State private var previewHovered = false
     @State private var pageHeights: [RecordingMode: CGFloat] = [:]
 
     private var size: CGSize { model.expanded ? model.expandedSize : model.collapsedSize }
@@ -449,9 +515,19 @@ struct NotchView: View {
                 if model.canFocusRecordingSource {
                     Button { model.focusRecordingSource() } label: {
                         previewBox
+                            .overlay {
+                                if previewHovered {
+                                    GlassOpenOrb()
+                                        .transition(.opacity.combined(with: .scale(scale: 0.86)))
+                                }
+                            }
+                            .animation(.easeOut(duration: 0.16), value: previewHovered)
                             .contentShape(RoundedRectangle(cornerRadius: 10))
                     }
                     .buttonStyle(.notch)
+                    .pointingHandCursor()
+                    .onHover { previewHovered = $0 }
+                    .onDisappear { previewHovered = false }
                     .accessibilityLabel(L10n.focusSourceHelp)
                     .help(L10n.focusSourceHelp)
                 } else {

@@ -495,3 +495,83 @@ private final class ScrollProbeView: NSView {
         observers.append(obs)
     }
 }
+
+extension View {
+    /// Mengubah kursor menjadi pointing hand saat melayang di atas area interaktif, termasuk pada panel non-key.
+    func pointingHandCursor(_ active: Bool = true) -> some View {
+        overlay(PointingCursorOverlay(active: active))
+    }
+}
+
+private struct PointingCursorOverlay: NSViewRepresentable {
+    let active: Bool
+    func makeNSView(context: Context) -> PointingCursorView { PointingCursorView(active: active) }
+    func updateNSView(_ view: PointingCursorView, context: Context) { view.setActive(active) }
+}
+
+private final class PointingCursorView: NSView {
+    private var isActive: Bool
+    private var isInside = false
+    private var area: NSTrackingArea?
+
+    init(active: Bool) {
+        self.isActive = active
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        if isInside { NSCursor.arrow.set() }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func setActive(_ active: Bool) {
+        guard isActive != active else { return }
+        isActive = active
+        if isInside {
+            (active ? NSCursor.pointingHand : NSCursor.arrow).set()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil, isInside {
+            isInside = false
+            NSCursor.arrow.set()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area { removeTrackingArea(area) }
+        let next = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(next)
+        area = next
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isInside = true
+        if isActive { NSCursor.pointingHand.set() }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if isActive {
+            NSCursor.pointingHand.set()
+        } else {
+            super.cursorUpdate(with: event)
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isInside = false
+        NSCursor.arrow.set()
+    }
+}

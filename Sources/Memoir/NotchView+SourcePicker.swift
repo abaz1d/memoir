@@ -305,9 +305,8 @@ extension NotchView {
     }
 
     private func appDetail(_ app: AppItem) -> some View {
-        let multiWindow = app.windows.count > 1
-        let partitions = multiWindow ? model.tabPartitions(for: app) : nil
-        let directSource = multiWindow ? nil : model.tabSource(for: app)
+        let partitions = model.tabPartitions(for: app)
+        let columns = app.windows.count == 1 ? Self.twoColumns : Self.gridColumns
 
         return VStack(alignment: .leading, spacing: 0) {
             detailHeader(backTitle: L10n.appsTab, icon: appIcon(app), title: app.name) {
@@ -320,76 +319,39 @@ extension NotchView {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionLabel(L10n.windowsSectionHeader)
                     let whole = SourceID.app(app.id)
-                    if multiWindow {
-                        LazyVGrid(columns: Self.gridColumns, spacing: 10) {
-                            sourceCard(selected: model.selectedSource == whole, image: model.thumbnail(whole),
-                                       icon: appIcon(app), title: L10n.entireAppTitle(app.name)) { _ in
-                                model.selectedSource = whole
-                            }
-                            ForEach(app.windows) { window in
-                                let winTabs = partitions?.byWindowID[window.id] ?? []
-                                let opens = !winTabs.isEmpty
-                                let id = SourceID.window(window.id)
-                                let selected = model.selectedSource == id || (opens && partitions.map { p in
-                                    winTabs.contains { SourceID.tab(bundleID: p.key, tabID: $0.id) == model.selectedSource }
-                                } ?? false)
-                                sourceCard(selected: selected, image: model.thumbnail(id),
-                                           icon: symbol("macwindow"), title: window.title,
-                                           badge: opens ? L10n.tabCountBadge(winTabs.count) : nil,
-                                           trackZoom: opens) { anchor in
-                                    if opens {
-                                        sourceZoom.isTabSwitch = false
-                                        sourceZoom.windowAnchor = anchor
-                                        sourceZoom.detailZoomsPast = true
-                                        model.openedWindow = window.id
-                                    } else {
-                                        model.selectedSource = id
-                                    }
+                    LazyVGrid(columns: columns, spacing: 10) {
+                        sourceCard(selected: model.selectedSource == whole, image: model.thumbnail(whole),
+                                   icon: appIcon(app), title: L10n.entireAppTitle(app.name)) { _ in
+                            model.selectedSource = whole
+                        }
+                        ForEach(app.windows) { window in
+                            let winTabs = partitions?.byWindowID[window.id] ?? []
+                            let opens = !winTabs.isEmpty
+                            let id = SourceID.window(window.id)
+                            let selected = model.selectedSource == id || (opens && partitions.map { p in
+                                winTabs.contains { SourceID.tab(bundleID: p.key, tabID: $0.id) == model.selectedSource }
+                            } ?? false)
+                            sourceCard(selected: selected, image: model.thumbnail(id),
+                                       icon: symbol("macwindow"), title: window.title,
+                                       badge: opens ? L10n.tabCountBadge(winTabs.count) : nil,
+                                       trackZoom: opens) { anchor in
+                                if opens {
+                                    sourceZoom.isTabSwitch = false
+                                    sourceZoom.windowAnchor = anchor
+                                    sourceZoom.detailZoomsPast = true
+                                    model.openedWindow = window.id
+                                } else {
+                                    model.selectedSource = id
                                 }
                             }
                         }
-                    } else if let window = app.windows.first {
-                        let id = SourceID.window(window.id)
-                        LazyVGrid(columns: Self.twoColumns, spacing: 8) {
-                            compactSourceRow(selected: model.selectedSource == whole,
-                                             image: model.thumbnail(whole),
-                                             icon: appIcon(app),
-                                             title: L10n.entireAppTitle(app.name),
-                                             thumbSize: CGSize(width: 52, height: 34),
-                                             showCheckmark: false) {
-                                model.selectedSource = whole
-                            }
-                            compactSourceRow(selected: model.selectedSource == id,
-                                             image: model.thumbnail(id),
-                                             icon: symbol("macwindow"),
-                                             title: window.title,
-                                             thumbSize: CGSize(width: 52, height: 34),
-                                             showCheckmark: false) {
-                                model.selectedSource = id
-                            }
-                        }
-                    } else {
-                        compactSourceRow(selected: model.selectedSource == whole,
-                                         image: model.thumbnail(whole),
-                                         icon: appIcon(app),
-                                         title: L10n.entireAppTitle(app.name),
-                                         thumbSize: CGSize(width: 78, height: 48),
-                                         showCheckmark: true) {
-                            model.selectedSource = whole
-                        }
                     }
 
-                    if let partitions {
-                        if !partitions.unmatchedTabs.isEmpty {
-                            tabsSection(partitions.unmatchedTabs, key: partitions.key)
-                        } else {
-                            Text(L10n.otherProfileHint)
-                                .font(.system(size: 10))
-                                .foregroundColor(.white.opacity(0.55))
-                                .padding(.leading, 4).padding(.top, 2)
-                        }
-                    } else if let directSource {
-                        tabsSection(directSource.tabs, key: directSource.key)
+                    if partitions != nil {
+                        Text(L10n.otherProfileHint)
+                            .font(.system(size: 10))
+                            .foregroundColor(.white.opacity(0.55))
+                            .padding(.leading, 4).padding(.top, 2)
                     } else if Browsers.isChromium(app.bundleID) {
                         connectBox(app)
                     }

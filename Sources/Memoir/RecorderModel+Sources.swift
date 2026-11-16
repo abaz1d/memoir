@@ -51,7 +51,7 @@ extension RecorderModel {
 
                 if let opened = self.openedApp, let openedApp = self.apps.first(where: { $0.id == opened }) {
                     if let wid = self.openedWindow,
-                       openedApp.windows.count <= 1 || !openedApp.windows.contains(where: { $0.id == wid }) {
+                       !openedApp.windows.contains(where: { $0.id == wid }) {
                         self.openedWindow = nil
                     }
                 } else {
@@ -111,7 +111,7 @@ extension RecorderModel {
     }
 
     func openedWindowItem(in app: AppItem) -> WindowItem? {
-        guard app.windows.count > 1, let wid = openedWindow else { return nil }
+        guard let wid = openedWindow else { return nil }
         return app.windows.first { $0.id == wid }
     }
 
@@ -163,17 +163,8 @@ extension RecorderModel {
                     }
                 }
 
-                let winTitle = w.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !activeTitle.isEmpty && !winTitle.isEmpty {
-                    if winTitle == activeTitle {
-                        score += 60
-                    } else if winTitle.hasPrefix(activeTitle) || activeTitle.hasPrefix(winTitle) {
-                        score += 40
-                    } else if winTitle.localizedCaseInsensitiveContains(activeTitle)
-                        || activeTitle.localizedCaseInsensitiveContains(winTitle) {
-                        score += 20
-                    }
-                }
+                let titleScore = Self.browserTitleScore(windowTitle: w.title, activeTitle: activeTitle)
+                score += titleScore
 
                 if score > 0 {
                     candidates.append(Candidate(cwinID: group.cwinID, wid: w.id, score: score))
@@ -201,7 +192,39 @@ extension RecorderModel {
                 unmatched.append(contentsOf: group.tabs)
             }
         }
+        // Bila browser hanya punya 1 jendela macOS dan 1 kelompok tab Chrome, pasangkan langsung ke jendela itu.
+        if byWindowID.isEmpty, app.windows.count == 1, grouped.count == 1, let onlyWindow = app.windows.first {
+            byWindowID[onlyWindow.id] = grouped[0].tabs
+            unmatched.removeAll()
+        }
         return AppTabPartitions(key: source.key, byWindowID: byWindowID, unmatchedTabs: unmatched)
+    }
+
+    private static func cleanBrowserTitle(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for suffix in [" 🔊", " 🔇", " - Google Chrome", " - Audio playing"] {
+            if s.hasSuffix(suffix) {
+                s = String(s.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return s
+    }
+
+    private static func browserTitleScore(windowTitle: String, activeTitle: String) -> Int {
+        let wt = cleanBrowserTitle(windowTitle)
+        let at = cleanBrowserTitle(activeTitle)
+        guard !wt.isEmpty, !at.isEmpty else { return 0 }
+        if wt == at { return 80 }
+        if wt.hasPrefix(at) || at.hasPrefix(wt) { return 60 }
+        // Tangani judul yang dipotong macOS di tengah dengan elipsis "…" (mis. "(…icial Lyric Video)").
+        if let ellipsisIdx = wt.firstIndex(of: "…") {
+            let lead = String(wt[..<ellipsisIdx])
+            if lead.count >= 10, at.hasPrefix(lead) { return 55 }
+        }
+        if wt.localizedCaseInsensitiveContains(at) || at.localizedCaseInsensitiveContains(wt) { return 35 }
+        let common = zip(wt, at).prefix { $0 == $1 }.count
+        if common >= 14 { return 45 }
+        return 0
     }
 
     /// Komponen sistem yang punya jendela tapi bukan sesuatu yang ingin dibagikan.
@@ -361,6 +384,11 @@ extension RecorderModel {
         }
         if let selected = selectedSource, case .tab = selected, !isAvailable(selected) {
             selectedSource = nil
+        }
+        // Segarkan judul SCWindow jendela browser saat tab aktif berubah agar pemetaan ke window tetap akurat.
+        if expanded, phase == .idle,
+           let opened = openedAppItem, tabSource(for: opened)?.key == bundle {
+            refreshSources()
         }
     }
 

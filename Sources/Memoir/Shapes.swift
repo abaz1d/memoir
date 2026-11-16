@@ -320,11 +320,11 @@ struct NotchAuraBackground: View {
                             lineWidth: 4.5)
                     .clipShape(shape)
                     .mask {
-                        let clearTop = active ? topInset + 4 : 6
+                        // Sisakan ~2.5pt di tepi paling atas agar garis rata bezel tetap bersih, sementara border naik penuh ke lengkungan atas.
                         VStack(spacing: 0) {
-                            Color.clear.frame(height: clearTop)
+                            Color.clear.frame(height: 2.5)
                             LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
-                                .frame(height: active ? 12 : 6)
+                                .frame(height: active ? 8 : 4)
                             Color.white
                         }
                     }
