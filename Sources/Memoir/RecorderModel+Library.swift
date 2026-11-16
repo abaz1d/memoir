@@ -58,9 +58,9 @@ extension RecorderModel {
             try? FileManager.default.trashItem(at: TranscriptStore.url(for: file.url), resultingItemURL: nil)
             library.removeAll { $0.url == file.url }
             lastFiles.removeAll { $0 == file.url }
-            message = "Dipindah ke Trash: \(file.url.lastPathComponent)"
+            message = L10n.trashedMessage(file.url.lastPathComponent)
         } catch {
-            message = "Gagal menghapus \(file.url.lastPathComponent): \(error.localizedDescription)"
+            message = L10n.deleteFailedMessage(file.url.lastPathComponent, error: error.localizedDescription)
         }
     }
 
@@ -198,7 +198,8 @@ extension RecorderModel {
             let temp = fm.temporaryDirectory.appendingPathComponent("memoir-trim-\(UUID().uuidString).\(ext)")
             do {
                 try await PostProcessor.trim(file.url, start: start, end: end, to: temp)
-                var dest = file.url.deletingLastPathComponent().appendingPathComponent("\(name) (potong).\(ext)")
+                let trimSuffix = L10n.trimCopySuffix
+                var dest = file.url.deletingLastPathComponent().appendingPathComponent("\(name) (\(trimSuffix)).\(ext)")
                 if replace {
                     cancelTranscript(file.url)
                     try fm.trashItem(at: file.url, resultingItemURL: nil)
@@ -208,7 +209,7 @@ extension RecorderModel {
                 } else {
                     var n = 2
                     while fm.fileExists(atPath: dest.path) {
-                        dest = file.url.deletingLastPathComponent().appendingPathComponent("\(name) (potong \(n)).\(ext)")
+                        dest = file.url.deletingLastPathComponent().appendingPathComponent("\(name) (\(trimSuffix) \(n)).\(ext)")
                         n += 1
                     }
                 }
@@ -219,7 +220,7 @@ extension RecorderModel {
                 MarkerStore.save(shifted, for: dest)
                 // Transkrip ikut digeser, jadi potongannya tidak perlu ditranskrip ulang.
                 if let transcript { TranscriptStore.save(transcript.trimmed(start: start, end: end), for: dest) }
-                message = replace ? "Dipotong: \(dest.lastPathComponent) (aslinya di Trash)" : "Tersimpan: \(dest.lastPathComponent)"
+                message = replace ? L10n.trimReplacedMessage(dest.lastPathComponent) : L10n.savedSingleMessage(dest.lastPathComponent)
                 trimBusy = false
                 reloadLibrary()
                 openedRecording = library.first { $0.url == dest }
@@ -227,7 +228,7 @@ extension RecorderModel {
                 if replace { setupDetailPlayer() }
             } catch {
                 try? fm.removeItem(at: temp)
-                message = "Gagal memotong: \(error.localizedDescription)"
+                message = L10n.trimFailedMessage(error.localizedDescription)
                 trimBusy = false
             }
         }

@@ -225,7 +225,7 @@ final class Bridge: @unchecked Sendable {
             let lost = capture?.fd == conn.fd ? capture?.requestID : nil
             return (conn.bundleID, mergedTabs(conn.bundleID), lost)
         }
-        if let lostCapture { finishCapture(requestID: lostCapture, error: "Sambungan ke browser terputus.") }
+        if let lostCapture { finishCapture(requestID: lostCapture, error: L10n.bridgeDisconnectedError) }
         if !bundle.isEmpty { onTabs?(bundle, remaining) }
     }
 
@@ -362,7 +362,7 @@ final class Bridge: @unchecked Sendable {
 
     /// Browser tidak merespons: tutup file dengan isi yang sudah diterima.
     func abort(requestID: String) {
-        finishCapture(requestID: requestID, error: "Browser tidak merespons; rekaman disimpan sampai potongan terakhir yang diterima.")
+        finishCapture(requestID: requestID, error: L10n.bridgeUnresponsiveAbort)
     }
 
     private func command(_ type: String, requestID: String) {

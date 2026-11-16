@@ -44,31 +44,47 @@ struct SettingsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Pengaturan").font(.system(size: 14, weight: .semibold))
+                Text(L10n.settingsTitle).font(.system(size: 14, weight: .semibold))
                 Spacer(minLength: 0)
             }
             .frame(height: 24)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    section("Rekaman") {
-                        toggle("Notch ikut terekam",
-                               detail: "Panel Memoir terlihat di video Layar penuh.",
+                    section(L10n.settingsLanguageSection) {
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.settingsLanguageTitle).font(.system(size: 12, weight: .medium))
+                                Text(L10n.settingsLanguageDetail)
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.white.opacity(0.5))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            SegmentedPill(options: AppLanguage.allCases,
+                                          selection: $model.language,
+                                          horizontalPadding: 7,
+                                          title: \.title)
+                        }
+                    }
+                    section(L10n.settingsRecordingSection) {
+                        toggle(L10n.settingsIncludeNotch,
+                               detail: L10n.settingsIncludeNotchDetail,
                                isOn: $model.notchInRecording)
-                        toggle("Nama file dari judul",
-                               detail: "Contoh: Memoir 2026-11-15 22.30.15 · Weekly Sync (Google Meet).mp4",
+                        toggle(L10n.settingsAutoName,
+                               detail: L10n.settingsAutoNameDetail,
                                isOn: $model.autoName)
                     }
-                    section("Saat merekam") {
-                        toggle("Indikator berkedip", detail: "Titik merah di notch berdenyut pelan.",
+                    section(L10n.settingsWhileRecordingSection) {
+                        toggle(L10n.settingsBlinkIndicator, detail: L10n.settingsBlinkDetail,
                                isOn: $model.blinkIndicator)
-                        toggle("Peringatan mic ter-mute",
-                               detail: "Notch berkedip bila Anda bicara lebih dari 1 detik saat mic mute.",
+                        toggle(L10n.settingsMutedAlert,
+                               detail: L10n.settingsMutedAlertDetail,
                                isOn: $model.mutedAlert)
-                        info("Tandai momen penting: klik dua kali notch, tombol pin, atau ⌘⇧M.")
+                        info(L10n.settingsMarkHint)
                     }
-                    section("Shortcut global") {
-                        toggle("Aktifkan shortcut", detail: "Bekerja di aplikasi apa pun, tanpa membuka notch.",
+                    section(L10n.settingsShortcutsSection) {
+                        toggle(L10n.settingsEnableShortcuts, detail: L10n.settingsEnableShortcutsDetail,
                                isOn: $model.shortcutsEnabled)
                         if model.shortcutsEnabled {
                             VStack(spacing: 4) {
@@ -77,7 +93,7 @@ struct SettingsPanel: View {
                                         Text(action.title).font(.system(size: 11))
                                         Spacer()
                                         if model.failedShortcuts.contains(action) {
-                                            Text("dipakai aplikasi lain")
+                                            Text(L10n.shortcutInUseByOtherApp)
                                                 .font(.system(size: 9))
                                                 .foregroundColor(.orange)
                                         }
@@ -90,9 +106,9 @@ struct SettingsPanel: View {
                             }
                         }
                     }
-                    section("Folder") {
+                    section(L10n.settingsFolderSection) {
                         Button { model.openFolder() } label: {
-                            Label("Buka ~/Movies/Memoir", systemImage: "folder")
+                            Label(L10n.settingsOpenFolder, systemImage: "folder")
                                 .font(.system(size: 11, weight: .medium))
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .background(Capsule().fill(Color.white.opacity(0.12)))
@@ -100,7 +116,7 @@ struct SettingsPanel: View {
                         .buttonStyle(.plain)
                     }
                     // Versi & pembuat, diambil dari Info.plist.
-                    Text("Memoir \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · dibuat oleh Abdul Aziz")
+                    Text(L10n.footerCredit(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""))
                         .font(.system(size: 10))
                         .foregroundColor(.white.opacity(0.4))
                         .frame(maxWidth: .infinity)
@@ -178,7 +194,7 @@ struct RecordingDetailView: View {
                 Button { model.openedRecording = nil } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
-                        Text("Rekaman").font(.system(size: 11))
+                        Text(L10n.recordingsTitle).font(.system(size: 11))
                     }
                     .foregroundColor(.white.opacity(0.7))
                     .padding(.vertical, 4)
@@ -189,7 +205,7 @@ struct RecordingDetailView: View {
                     SegmentedPill(options: DetailTab.allCases,
                                   selection: $model.detailTab,
                                   horizontalPadding: 8,
-                                  title: \.rawValue)
+                                  title: \.title)
                 }
                 Spacer(minLength: 8)
                 MarqueeText(text: file.title, font: .system(size: 12, weight: .semibold), color: .white)
@@ -199,8 +215,8 @@ struct RecordingDetailView: View {
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Tampilkan di Finder")
-                .help("Tampilkan di Finder")
+                .accessibilityLabel(L10n.revealInFinder)
+                .help(L10n.revealInFinder)
             }
 
             if playable && model.detailTab == .transkrip {
@@ -214,12 +230,12 @@ struct RecordingDetailView: View {
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "film").font(.system(size: 22)).foregroundColor(.white.opacity(0.5))
-                    Text("Format \(file.url.pathExtension.uppercased()) tidak bisa diputar atau dipotong di Memoir.")
+                    Text(L10n.unsupportedFormatMessage(file.url.pathExtension.uppercased()))
                         .font(.system(size: 11))
                         .foregroundColor(.white.opacity(0.6))
                         .multilineTextAlignment(.center)
                     Button { NSWorkspace.shared.open(file.url) } label: {
-                        Text("Buka di aplikasi lain")
+                        Text(L10n.openInOtherApp)
                             .font(.system(size: 11, weight: .semibold))
                             .padding(.horizontal, 12).padding(.vertical, 6)
                             .background(Capsule().fill(Color.white.opacity(0.14)))
@@ -243,16 +259,16 @@ struct RecordingDetailView: View {
         let transcript = model.detailTranscript
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(transcript.map { "TRANSKRIP · \($0.segments.count) BARIS" } ?? "TRANSKRIP")
+                Text(L10n.transcriptHeaderCount(transcript?.segments.count))
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundColor(.white.opacity(0.4))
                 Spacer(minLength: 0)
                 if job == nil, let transcript {
                     if !transcript.segments.isEmpty {
-                        transcriptAction("Salin", icon: "doc.on.doc") { model.copyTranscript() }
-                        transcriptAction("Simpan .txt", icon: "square.and.arrow.down") { model.exportTranscript(file) }
+                        transcriptAction(L10n.copyTitle, icon: "doc.on.doc") { model.copyTranscript() }
+                        transcriptAction(L10n.saveTxtTitle, icon: "square.and.arrow.down") { model.exportTranscript(file) }
                     }
-                    transcriptAction("Ulangi", icon: "arrow.clockwise") { model.startTranscript(file.url) }
+                    transcriptAction(L10n.redoTitle, icon: "arrow.clockwise") { model.startTranscript(file.url) }
                 }
             }
             .frame(height: 20)
@@ -264,10 +280,11 @@ struct RecordingDetailView: View {
                     let q = transcriptQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                     let filtered = q.isEmpty ? transcript.segments
                         : transcript.segments.filter { $0.text.localizedCaseInsensitiveContains(q) }
+                    let activeStart = transcript.segments.last { $0.start <= model.detailTime + 0.05 }?.start
                     VStack(spacing: 4) {
                         HStack(spacing: 6) {
                             Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundColor(.white.opacity(0.5))
-                            TextField("Cari kata di transkrip", text: $transcriptQuery)
+                            TextField(L10n.searchTranscriptPlaceholder, text: $transcriptQuery)
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 11))
                             if !transcriptQuery.isEmpty {
@@ -276,7 +293,7 @@ struct RecordingDetailView: View {
                                         .foregroundColor(.white.opacity(0.5))
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("Hapus pencarian transkrip")
+                                .accessibilityLabel(L10n.clearTranscriptSearchA11y)
                             }
                         }
                         .padding(.horizontal, 8).padding(.vertical, 5)
@@ -284,12 +301,12 @@ struct RecordingDetailView: View {
                         .padding(.horizontal, 4).padding(.top, 4)
 
                         if filtered.isEmpty {
-                            Text("Tidak ada segmen yang cocok.")
+                            Text(L10n.noMatchingSegments)
                                 .font(.system(size: 11))
                                 .foregroundColor(.white.opacity(0.55))
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         } else {
-                            transcriptList(filtered)
+                            transcriptList(filtered, activeStart: activeStart)
                         }
                     }
                 } else {
@@ -304,9 +321,9 @@ struct RecordingDetailView: View {
         .layoutPriority(1)
     }
 
-    private func transcriptList(_ segments: [TranscriptSegment]) -> some View {
-        // Baris yang sedang diputar disorot dan diikuti.
-        let current = segments.lastIndex { $0.start <= model.detailTime + 0.05 }
+    private func transcriptList(_ segments: [TranscriptSegment], activeStart: Double?) -> some View {
+        // Baris yang sedang diputar disorot berdasarkan seluruh transkrip (bukan hasil filter) agar akurat saat mencari.
+        let current = activeStart.flatMap { target in segments.firstIndex { $0.start == target } }
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
@@ -348,34 +365,34 @@ struct RecordingDetailView: View {
             switch job {
             case .queued:
                 Image(systemName: "clock").font(.system(size: 20)).foregroundColor(.white.opacity(0.5))
-                transcriptNote("Menunggu giliran",
-                               "Paling banyak \(RecorderModel.maxTranscripts) transkrip berjalan bersamaan.")
+                transcriptNote(L10n.transcriptQueuedTitle,
+                               L10n.transcriptQueuedDetail(RecorderModel.maxTranscripts))
             case .downloading(let progress):
                 ProgressView(value: min(max(progress, 0), 1))
                     .progressViewStyle(.linear)
                     .tint(.accentColor)
                     .frame(width: 220)
-                transcriptNote("Mengunduh model Whisper… \(Int(progress * 100))%",
-                               "Model large-v3-turbo diunduh sekali saja (±547 MB) lalu dipakai offline.")
+                transcriptNote(L10n.transcriptDownloadingTitle(Int(progress * 100)),
+                               L10n.transcriptDownloadingDetail)
             case .preparing:
                 ProgressView().controlSize(.small)
-                transcriptNote("Menyiapkan…",
-                               "Mengonversi suara dan memuat model Whisper large-v3-turbo.")
+                transcriptNote(L10n.transcriptPreparingTitle,
+                               L10n.transcriptPreparingDetail)
             case .running(let progress):
                 ProgressView(value: min(max(progress, 0), 1))
                     .progressViewStyle(.linear)
                     .tint(.accentColor)
                     .frame(width: 220)
-                transcriptNote("Mentranskrip… \(Int(progress * 100))%",
-                               "Berjalan di latar belakang. Notch boleh ditutup.")
+                transcriptNote(L10n.transcriptRunningTitle(Int(progress * 100)),
+                               L10n.transcriptRunningDetail)
             case .failed(let reason):
                 Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 20)).foregroundColor(.orange)
-                transcriptNote("Transkrip gagal", reason)
+                transcriptNote(L10n.transcriptFailedTitle, reason)
             }
             if job.isFailed {
-                transcriptPill("Coba lagi") { model.startTranscript(file.url) }
+                transcriptPill(L10n.retryTitle) { model.startTranscript(file.url) }
             } else {
-                transcriptPill("Batal") { model.cancelTranscript(file.url) }
+                transcriptPill(L10n.cancel) { model.cancelTranscript(file.url) }
             }
         }
         .padding(16)
@@ -384,10 +401,9 @@ struct RecordingDetailView: View {
     private func transcriptPrompt(empty: Bool) -> some View {
         VStack(spacing: 10) {
             Image(systemName: "text.bubble").font(.system(size: 22)).foregroundColor(.white.opacity(0.5))
-            transcriptNote(empty ? "Tidak ada ucapan yang dikenali" : "Belum ada transkrip",
-                           empty ? "Suara terlalu pelan, terlalu jauh dari mic, atau bukan bahasa Indonesia."
-                                 : "Ucapan diubah jadi teks bahasa Indonesia memakai Whisper large-v3-turbo di Mac ini.")
-            transcriptPill(empty ? "Coba lagi" : "Buat transkrip") { model.startTranscript(file.url) }
+            transcriptNote(empty ? L10n.noSpeechDetectedTitle : L10n.noTranscriptTitle,
+                           empty ? L10n.noSpeechDetectedDetail : L10n.noTranscriptDetail)
+            transcriptPill(empty ? L10n.retryTitle : L10n.createTranscriptButton) { model.startTranscript(file.url) }
         }
         .padding(16)
     }
@@ -438,13 +454,15 @@ struct RecordingDetailView: View {
                     .font(.system(size: 34))
                     .foregroundColor(.white.opacity(model.detailPlaying ? 0.85 : 0.4))
             }
-            // Lapisan klik transparan supaya AVPlayerView tidak menelan klik play/pause.
-            Color.white.opacity(0.001)
-                .contentShape(RoundedRectangle(cornerRadius: 9))
-                .onTapGesture { model.toggleDetailPlay() }
+            // Lapisan klik Button supaya AVPlayerView tidak menelan klik play/pause dan tetap aksesibel lewat keyboard/VoiceOver.
+            Button { model.toggleDetailPlay() } label: {
+                Color.white.opacity(0.001)
+                    .contentShape(RoundedRectangle(cornerRadius: 9))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.playbackAccessibility(model.detailPlaying))
         }
         .frame(height: file.isAudio ? 70 : 200)
-        .accessibilityLabel(model.detailPlaying ? "Jeda pemutaran" : "Putar rekaman")
     }
 
     private var transport: some View {
@@ -457,7 +475,7 @@ struct RecordingDetailView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(model.detailPlaying ? "Jeda" : "Putar")
+            .accessibilityLabel(model.detailPlaying ? L10n.pause : L10n.play)
 
             VStack(spacing: 3) {
                 Slider(value: Binding(get: { model.detailTime },
@@ -494,8 +512,8 @@ struct RecordingDetailView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Kecepatan putar \(model.detailRate) kali")
-                .help("Ubah kecepatan putar (1x / 1.5x / 2x)")
+                .accessibilityLabel(L10n.playbackSpeedA11y(model.detailRate))
+                .help(L10n.playbackSpeedHelp)
 
                 Button { model.toggleDetailMute() } label: {
                     Image(systemName: model.detailMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -506,8 +524,8 @@ struct RecordingDetailView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(model.detailMuted ? "Bunyikan suara" : "Bisukan suara")
-                .help(model.detailMuted ? "Bisukan aktif — klik untuk menyalakan suara" : "Matikan suara pemutar")
+                .accessibilityLabel(model.detailMuted ? L10n.unmuteAudio : L10n.muteAudio)
+                .help(model.detailMuted ? L10n.playerMutedHelp : L10n.playerMuteHelp)
             }
             .padding(.top, 3)
         }
@@ -515,11 +533,11 @@ struct RecordingDetailView: View {
 
     private var markersRow: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("PENANDA · \(model.detailMarkers.count)")
+            Text(L10n.markersHeader(model.detailMarkers.count))
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundColor(.white.opacity(0.4))
             if model.detailMarkers.isEmpty {
-                Text("Belum ada penanda. Saat merekam: klik dua kali notch atau ⌘⇧M.")
+                Text(L10n.noMarkersHint)
                     .font(.system(size: 10))
                     .foregroundColor(.white.opacity(0.45))
             } else {
@@ -551,25 +569,25 @@ struct RecordingDetailView: View {
     private var trimArea: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("POTONG").font(.system(size: 9, weight: .semibold)).foregroundColor(.white.opacity(0.4))
+                Text(L10n.trimHeader).font(.system(size: 9, weight: .semibold)).foregroundColor(.white.opacity(0.4))
                 Spacer()
                 Toggle("", isOn: $model.trimming).toggleStyle(.switch).labelsHidden().controlSize(.mini)
             }
             if model.trimming {
-                trimSlider("Awal", value: $model.trimStart, range: 0...max(model.trimEnd - 1, 0.1))
-                trimSlider("Akhir", value: $model.trimEnd,
+                trimSlider(L10n.trimStartLabel, value: $model.trimStart, range: 0...max(model.trimEnd - 1, 0.1))
+                trimSlider(L10n.trimEndLabel, value: $model.trimEnd,
                            range: min(model.trimStart + 1, model.detailDuration)...max(model.detailDuration, 0.1))
                 HStack(spacing: 6) {
-                    Text("Durasi baru \(Marker.format(max(model.trimEnd - model.trimStart, 0)))")
+                    Text(L10n.newDuration(Marker.format(max(model.trimEnd - model.trimStart, 0))))
                         .font(.system(size: 10))
                         .foregroundColor(.white.opacity(0.55))
                     Spacer()
                     if model.trimBusy {
                         ProgressView().controlSize(.small).scaleEffect(0.7)
                     } else {
-                        trimButton("Simpan baru", fill: Color.white.opacity(0.14)) { model.saveTrim(replace: false) }
-                        trimButton("Ganti asli", fill: Color.red) { model.saveTrim(replace: true) }
-                            .help("File asli dipindah ke Trash")
+                        trimButton(L10n.saveTrimCopy, fill: Color.white.opacity(0.14)) { model.saveTrim(replace: false) }
+                        trimButton(L10n.replaceOriginal, fill: Color.red) { model.saveTrim(replace: true) }
+                            .help(L10n.replaceOriginalHelp)
                     }
                 }
             }
@@ -595,8 +613,8 @@ struct RecordingDetailView: View {
                     .frame(width: 24, height: 24).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Pakai posisi saat ini")
-            .help("Pakai posisi saat ini")
+            .accessibilityLabel(L10n.useCurrentPosition)
+            .help(L10n.useCurrentPosition)
         }
     }
 

@@ -19,10 +19,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = RecorderModel()
     private var notch: NotchController?
     private var statusItem: NSStatusItem?
+    private var togglePanelItem: NSMenuItem?
+    private var openFolderItem: NSMenuItem?
+    private var quitItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         notch = NotchController(model: model)
         setupStatusItem()
+        NotificationCenter.default.addObserver(forName: .memoirLanguageChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.updateMenuTitles() }
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -44,12 +50,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.button?.image = NSImage(systemSymbolName: "record.circle", accessibilityDescription: "Memoir")
         }
         let menu = NSMenu()
-        menu.addItem(withTitle: "Buka / Tutup Panel", action: #selector(togglePanel), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Buka Folder Rekaman", action: #selector(openFolder), keyEquivalent: "o").target = self
+        let toggle = menu.addItem(withTitle: L10n.menuTogglePanel, action: #selector(togglePanel), keyEquivalent: "")
+        toggle.target = self
+        let folder = menu.addItem(withTitle: L10n.menuOpenFolder, action: #selector(openFolder), keyEquivalent: "o")
+        folder.target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Keluar dari Memoir", action: #selector(quit), keyEquivalent: "q").target = self
+        let quitItem = menu.addItem(withTitle: L10n.menuQuit, action: #selector(quit), keyEquivalent: "q")
+        quitItem.target = self
+        self.togglePanelItem = toggle
+        self.openFolderItem = folder
+        self.quitItem = quitItem
         item.menu = menu
         statusItem = item
+    }
+
+    private func updateMenuTitles() {
+        togglePanelItem?.title = L10n.menuTogglePanel
+        openFolderItem?.title = L10n.menuOpenFolder
+        quitItem?.title = L10n.menuQuit
     }
 
     @objc private func togglePanel() { notch?.toggleExpanded() }

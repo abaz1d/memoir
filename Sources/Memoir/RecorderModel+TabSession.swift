@@ -10,7 +10,7 @@ extension RecorderModel {
         guard bridge.requestCapture(bundleID: bundleID, tabID: tabID, requestID: requestID,
                                     fileURL: part, audioOnly: audioOnly,
                                     maxHeight: resolution.tabMaxHeight) else {
-            message = "Browser belum tersambung ke Memoir. Pastikan ekstensi Memoir aktif, lalu coba lagi."
+            message = L10n.browserNotConnectedMessage
             return
         }
         tabSession = TabSession(requestID: requestID, bundleID: bundleID, base: base, micEnabled: micEnabled)
@@ -32,9 +32,9 @@ extension RecorderModel {
             micOffset = 0
             if session.micEnabled { Task { await startTabMic(requestID: session.requestID) } }
         case "cancelled":
-            endTabSession(message: "Rekam tab dibatalkan.")
+            endTabSession(message: L10n.tabCancelledMessage)
         case "error":
-            endTabSession(message: status.message ?? "Gagal merekam tab.")
+            endTabSession(message: status.message ?? L10n.tabFailedFallbackMessage)
         default:
             break
         }
@@ -44,7 +44,7 @@ extension RecorderModel {
     func startTabMic(requestID: String) async {
         guard let mic = AVCaptureDevice.default(for: .audio) else {
             activeUsesMic = false
-            message = "Mic tidak ditemukan — merekam tab tanpa suara Anda."
+            message = L10n.tabMicMissingMessage
             return
         }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("memoir-mic-\(UUID().uuidString).mov")
@@ -55,7 +55,7 @@ extension RecorderModel {
             micOffset = Date().timeIntervalSince(tabStartedAt)
         } catch {
             activeUsesMic = false
-            message = "Mic gagal dipakai — merekam tab tanpa suara Anda."
+            message = L10n.tabMicFailedMessage
             return
         }
         // Rekaman tab keburu selesai saat mic baru menyala.

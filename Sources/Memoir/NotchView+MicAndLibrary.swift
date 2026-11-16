@@ -7,11 +7,11 @@ extension NotchView {
     var micPicker: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Mikrofon")
+                Text(L10n.microphonesTitle)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundColor(.white.opacity(0.7))
                 Spacer()
-                Text("\(model.selectedMicIDs.count) dipilih")
+                Text(L10n.selectedCount(model.selectedMicIDs.count))
                     .font(.system(size: 10))
                     .foregroundColor(.white.opacity(0.5))
                 Button { model.resetMics() } label: {
@@ -21,14 +21,14 @@ extension NotchView {
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Reset mikrofon ke default")
-                .help("Kembali ke mic default saja")
+                .accessibilityLabel(L10n.resetMicA11y)
+                .help(L10n.resetMicHelp)
             }
 
             ScrollView {
                 VStack(spacing: 3) {
                     if model.mics.isEmpty {
-                        Text("Tidak ada mikrofon ditemukan.")
+                        Text(L10n.noMicrophonesFound)
                             .font(.system(size: 11))
                             .foregroundColor(.white.opacity(0.5))
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -49,7 +49,7 @@ extension NotchView {
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
                                 if mic.isDefault {
-                                    Text("Default")
+                                    Text(L10n.defaultBadge)
                                         .font(.system(size: 9, weight: .semibold))
                                         .foregroundColor(.white.opacity(0.6))
                                         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -62,6 +62,7 @@ extension NotchView {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
                 .padding(3)
@@ -74,7 +75,7 @@ extension NotchView {
 
             if model.selectedMicIDs.count > 1 {
                 HStack(spacing: 6) {
-                    Text("Hasil")
+                    Text(L10n.outputTitle)
                         .font(.system(size: 11))
                         .foregroundColor(.white.opacity(0.6))
                     ForEach(MemoOutput.allCases) { option in
@@ -88,6 +89,7 @@ extension NotchView {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(model.memoOutput == option ? .isSelected : [])
                     }
                 }
             }
@@ -97,25 +99,29 @@ extension NotchView {
     @ViewBuilder
     private var micInputMeterRow: some View {
         VStack(spacing: 7) {
+            if model.selectedMicIDs.count > 1, let name = model.previewMicName {
+                HStack(spacing: 4) {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 9))
+                        .foregroundColor(.white.opacity(0.45))
+                    Text(L10n.monitoringMic(name))
+                        .font(.system(size: 10))
+                        .foregroundColor(.white.opacity(0.5))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            }
             if !model.mics.isEmpty {
                 HStack(spacing: 8) {
                     HStack(spacing: 5) {
                         Image(systemName: "slider.horizontal.3")
                             .font(.system(size: 10))
                             .foregroundColor(.white.opacity(0.55))
-                        Text("Volume")
+                        Text(L10n.volumeTitle)
                             .font(.system(size: 11))
                             .foregroundColor(.white.opacity(0.7))
                     }
                     .frame(width: 72, alignment: .leading)
-
-                    if model.selectedMicIDs.count > 1, let name = model.previewMicName {
-                        Text(name)
-                            .font(.system(size: 10))
-                            .foregroundColor(.white.opacity(0.45))
-                            .lineLimit(1)
-                            .frame(maxWidth: 90, alignment: .leading)
-                    }
 
                     Image(systemName: "mic")
                         .font(.system(size: 9))
@@ -130,7 +136,7 @@ extension NotchView {
                     )
                     .controlSize(.small)
                     .disabled(!model.canAdjustMicVolume)
-                    .accessibilityLabel("Volume input mikrofon")
+                    .accessibilityLabel(L10n.volumeA11y)
 
                     Image(systemName: "mic.fill")
                         .font(.system(size: 10))
@@ -143,8 +149,8 @@ extension NotchView {
                 }
                 .opacity(model.canAdjustMicVolume ? 1 : 0.55)
                 .help(model.canAdjustMicVolume
-                    ? "Atur volume input mikrofon (tersinkron dengan System Settings)"
-                    : "Perangkat ini tidak mendukung pengaturan volume input langsung")
+                    ? L10n.volumeHelpSupported
+                    : L10n.volumeHelpUnsupported)
 
                 Divider().background(Color.white.opacity(0.08))
             }
@@ -154,7 +160,7 @@ extension NotchView {
                     Image(systemName: "mic.fill")
                         .font(.system(size: 10))
                         .foregroundColor(.white.opacity(0.55))
-                    Text("Intensitas")
+                    Text(L10n.intensityTitle)
                         .font(.system(size: 11))
                         .foregroundColor(.white.opacity(0.7))
                 }
@@ -164,11 +170,11 @@ extension NotchView {
                     MicLevelMeter(meter: model.micPreviewLevel, active: model.isMicPreviewActive)
                         .frame(maxWidth: .infinity)
                 } else if model.micPermission == .notDetermined {
-                    Text("Uji level suara mikrofon")
+                    Text(L10n.micTestPrompt)
                         .font(.system(size: 11))
                         .foregroundColor(.white.opacity(0.55))
                     Spacer(minLength: 0)
-                    Button("Aktifkan") {
+                    Button(L10n.enableButton) {
                         model.requestMicPermissionForPreview()
                     }
                     .buttonStyle(.plain)
@@ -177,11 +183,11 @@ extension NotchView {
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Capsule().fill(Color.white.opacity(0.12)))
                 } else {
-                    Text("Izin mic belum aktif")
+                    Text(L10n.micPermissionInactive)
                         .font(.system(size: 11))
                         .foregroundColor(.orange.opacity(0.9))
                     Spacer(minLength: 0)
-                    Button("Buka Pengaturan") {
+                    Button(L10n.openSettingsButton) {
                         model.openMicPrivacySettings()
                     }
                     .buttonStyle(.plain)
@@ -212,25 +218,25 @@ extension NotchView {
     private var libraryList: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text("Rekaman").font(.system(size: 14, weight: .semibold))
+                Text(L10n.recordingsTitle).font(.system(size: 14, weight: .semibold))
                 Spacer(minLength: 0)
                 SegmentedPill(options: LibraryFilter.allCases,
                               selection: $model.libraryFilter,
                               horizontalPadding: 8,
-                              title: \.rawValue)
+                              title: \.title)
                 Button { model.openFolder() } label: {
                     Image(systemName: "folder").font(.system(size: 11))
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Buka folder rekaman")
-                .help("Buka folder ~/Movies/Memoir")
+                .accessibilityLabel(L10n.openFolderA11y)
+                .help(L10n.openFolderHelp)
             }
 
             // Pencarian berdasarkan nama file (tanggal, jam, "audio", "memo", dll).
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundColor(.white.opacity(0.5))
-                TextField("Cari rekaman", text: $model.librarySearch)
+                TextField(L10n.searchRecordingsPlaceholder, text: $model.librarySearch)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                 if !model.librarySearch.isEmpty {
@@ -239,6 +245,7 @@ extension NotchView {
                             .foregroundColor(.white.opacity(0.5))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.clearSearchRecordingsA11y)
                 }
             }
             .padding(.horizontal, 9).padding(.vertical, 6)
@@ -247,9 +254,8 @@ extension NotchView {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     if model.filteredLibrary.isEmpty {
-                        Text(!model.librarySearch.isEmpty ? "Tidak ada rekaman yang cocok."
-                             : model.libraryFilter == .semua ? "Belum ada rekaman."
-                             : "Belum ada rekaman \(model.libraryFilter.rawValue.lowercased()).")
+                        Text(!model.librarySearch.isEmpty ? L10n.noMatchingRecordings
+                             : L10n.noFilteredRecordings(model.libraryFilter))
                             .font(.system(size: 11))
                             .foregroundColor(.white.opacity(0.5))
                             .frame(maxWidth: .infinity)
@@ -277,8 +283,8 @@ extension NotchView {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(file.isAudio ? (playing ? "Berhenti memutar" : "Putar") : "Buka video")
-            .help(file.isAudio ? (playing ? "Berhenti" : "Putar") : "Buka video")
+            .accessibilityLabel(file.isAudio ? (playing ? L10n.stopPlaybackA11y : L10n.play) : L10n.openVideo)
+            .help(file.isAudio ? (playing ? L10n.stop : L10n.play) : L10n.openVideo)
 
             Button {
                 model.detailTab = .putar
@@ -308,14 +314,14 @@ extension NotchView {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Buka detail \(file.title)")
-            .help("Buka: putar, lompat ke penanda, potong, transkrip")
+            .accessibilityLabel(L10n.openDetailsA11y(file.title))
+            .help(L10n.openDetailsHelp)
 
             if confirmDelete == file.url {
                 // Konfirmasi di baris itu sendiri (tidak pakai dialog).
                 HStack(spacing: 4) {
                     Button { confirmDelete = nil } label: {
-                        Text("Batal").font(.system(size: 10, weight: .semibold))
+                        Text(L10n.cancel).font(.system(size: 10, weight: .semibold))
                             .padding(.horizontal, 8).padding(.vertical, 5)
                             .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.12)))
                             .contentShape(Rectangle())
@@ -325,13 +331,13 @@ extension NotchView {
                         confirmDelete = nil
                         model.delete(file)
                     } label: {
-                        Text("Hapus").font(.system(size: 10, weight: .semibold))
+                        Text(L10n.delete).font(.system(size: 10, weight: .semibold))
                             .padding(.horizontal, 8).padding(.vertical, 5)
                             .background(RoundedRectangle(cornerRadius: 6).fill(Color.red))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Pindahkan ke Trash")
+                    .help(L10n.moveToTrashHelp)
                 }
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             } else {
@@ -343,8 +349,8 @@ extension NotchView {
                             .frame(width: 24, height: 24).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Hapus \(file.title)")
-                    .help("Hapus (pindahkan ke Trash)")
+                    .accessibilityLabel(L10n.deleteTitleA11y(file.title))
+                    .help(L10n.deleteMoveToTrashHelp)
                 }
                 .transition(.opacity)
             }
@@ -373,26 +379,34 @@ extension NotchView {
     }
 
     private static func transcriptHelp(_ job: TranscriptJob?, done: Bool, supported: Bool) -> String {
-        guard supported else { return "Format ini belum bisa ditranskrip" }
-        guard let job else { return done ? "Buka transkrip" : "Buat transkrip (bahasa Indonesia)" }
+        guard supported else { return L10n.transcriptUnsupported }
+        guard let job else { return done ? L10n.openTranscript : L10n.createTranscriptHint }
         switch job {
-        case .queued: return "Menunggu giliran transkrip — klik untuk batal"
-        case .downloading(let progress): return "Mengunduh model Whisper \(Int(progress * 100))% — klik untuk batal"
-        case .preparing: return "Menyiapkan transkrip — klik untuk batal"
-        case .running(let progress): return "Mentranskrip \(Int(progress * 100))% — klik untuk batal"
-        case .failed(let reason): return "Transkrip gagal: \(reason) Klik untuk coba lagi."
+        case .queued: return L10n.transcriptQueuedHelp
+        case .downloading(let progress): return L10n.transcriptDownloadingHelp(Int(progress * 100))
+        case .preparing: return L10n.transcriptPreparingHelp
+        case .running(let progress): return L10n.transcriptRunningHelp(Int(progress * 100))
+        case .failed(let reason): return L10n.transcriptFailedHelp(reason)
         }
     }
 
-    private static let libraryDate: DateFormatter = {
+    private static let libraryDateID: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "id_ID")
         f.dateFormat = "d MMM, HH.mm"
         return f
     }()
 
+    private static let libraryDateEN: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.dateFormat = "MMM d, HH:mm"
+        return f
+    }()
+
     private static func libraryMeta(_ file: RecordingFile) -> String {
-        var parts = [libraryDate.string(from: file.date)]
+        let formatter = L10n.isIndonesian ? libraryDateID : libraryDateEN
+        var parts = [formatter.string(from: file.date)]
         if let d = file.duration {
             let t = Int(d.rounded())
             parts.append(t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
@@ -408,9 +422,14 @@ extension NotchView {
 private struct MicLevelMeter: View {
     let meter: AudioLevel
     let active: Bool
+    @AppStorage("memoir.language") private var langRaw = AppLanguage.system.rawValue
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active)) { _ in
+        let silentLabel = L10n.meterSilentLabel
+        let dbValue = Int((min(max(meter.value, 0), 1) * 50 - 50).rounded())
+        let readout = !active ? "" : (meter.value < 0.03 ? silentLabel : "\(dbValue) dB")
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active || reduceMotion)) { _ in
             Canvas { context, size in
                 let level = Double(min(max(active ? meter.value : 0, 0), 1))
                 let readoutWidth: CGFloat = 44
@@ -447,7 +466,7 @@ private struct MicLevelMeter: View {
                 }
 
                 let db = Int((level * 50 - 50).rounded())
-                let label = level < 0.03 ? "Diam" : "\(db) dB"
+                let label = level < 0.03 ? silentLabel : "\(db) dB"
                 let labelColor: Color = level >= 0.85 ? .red : (level >= 0.65 ? .orange : (level >= 0.08 ? .green : .white.opacity(0.45)))
                 let resolved = context.resolve(
                     Text(label)
@@ -459,6 +478,7 @@ private struct MicLevelMeter: View {
         }
         .frame(height: 14)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Intensitas volume mikrofon")
+        .accessibilityLabel(L10n.meterLevelA11y)
+        .accessibilityValue(readout)
     }
 }

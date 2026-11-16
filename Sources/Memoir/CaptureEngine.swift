@@ -17,8 +17,8 @@ enum CaptureError: LocalizedError {
     case noMicrophone, writerFailed(String)
     var errorDescription: String? {
         switch self {
-        case .noMicrophone: return "Mikrofon tidak ditemukan."
-        case .writerFailed(let m): return "Gagal menyiapkan file rekaman: \(m)"
+        case .noMicrophone: return L10n.noMicrophoneError
+        case .writerFailed(let m): return L10n.writerFailedError(m)
         }
     }
 }

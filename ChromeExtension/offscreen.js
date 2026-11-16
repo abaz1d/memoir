@@ -56,7 +56,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 });
 
 async function start(streamId, requestId, audioOnly, maxHeight) {
-  if (recorder) throw new Error('Masih ada rekaman yang berjalan.');
+  if (recorder) throw new Error(/^id\b/i.test(navigator.language || '') ? 'Masih ada rekaman yang berjalan.' : 'A recording is already in progress.');
 
   const constraints = {
     audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },

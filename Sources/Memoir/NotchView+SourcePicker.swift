@@ -8,16 +8,16 @@ extension NotchView {
     var sourcePicker: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
-                pickerTabButton(.apps, title: "Aplikasi", icon: "macwindow.on.rectangle")
-                pickerTabButton(.screens, title: "Layar Penuh", icon: "display")
+                pickerTabButton(.apps, title: L10n.appsTab, icon: "macwindow.on.rectangle")
+                pickerTabButton(.screens, title: L10n.displaysTab, icon: "display")
                 Spacer(minLength: 0)
                 Button { model.refreshSources(promptIfNeeded: true) } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11))
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Muat ulang daftar sumber")
-                .help("Muat ulang daftar")
+                .accessibilityLabel(L10n.refreshListA11y)
+                .help(L10n.refreshListHelp)
             }
 
             Group {
@@ -38,7 +38,7 @@ extension NotchView {
                 Image(systemName: model.selectionLabel == nil ? "circle.dashed" : "checkmark.circle.fill")
                     .font(.system(size: 10))
                     .foregroundColor(model.selectionLabel == nil ? .white.opacity(0.4) : .green)
-                MarqueeText(text: model.selectionLabel ?? "Belum ada yang dipilih",
+                MarqueeText(text: model.selectionLabel ?? L10n.nothingSelected,
                             color: .white.opacity(0.65))
                     .id(model.selectionLabel ?? "")
                     .transition(.opacity)
@@ -62,6 +62,7 @@ extension NotchView {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private var screensGrid: some View {
@@ -82,7 +83,7 @@ extension NotchView {
     private var appsGrid: some View {
         ScrollView {
             if model.apps.isEmpty {
-                Text("Tidak ada aplikasi ditemukan. Tekan ↻.")
+                Text(L10n.noAppsFound)
                     .font(.system(size: 11))
                     .foregroundColor(.white.opacity(0.5))
                     .frame(maxWidth: .infinity)
@@ -105,9 +106,9 @@ extension NotchView {
     }
 
     private func appBadge(_ app: AppItem) -> String {
-        if let source = model.tabSource(for: app) { return "\(source.tabs.count) tab" }
-        if app.windows.count > 1 { return "\(app.windows.count) jendela" }
-        return "Buka"
+        if let source = model.tabSource(for: app) { return L10n.tabCountBadge(source.tabs.count) }
+        if app.windows.count > 1 { return L10n.windowCountBadge(app.windows.count) }
+        return L10n.openBadge
     }
 
     /// Apakah sumber yang dipilih ada di dalam aplikasi ini (aplikasinya, jendelanya, atau tabnya).
@@ -128,7 +129,7 @@ extension NotchView {
                 Button { model.openedApp = nil } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
-                        Text("Aplikasi").font(.system(size: 11))
+                        Text(L10n.appsTab).font(.system(size: 11))
                     }
                     .foregroundColor(.white.opacity(0.7))
                     .padding(.vertical, 4).padding(.horizontal, 4)
@@ -149,11 +150,11 @@ extension NotchView {
                         connectBox(app)
                     }
 
-                    sectionLabel("Jendela")
+                    sectionLabel(L10n.windowsSectionHeader)
                     LazyVGrid(columns: Self.gridColumns, spacing: 10) {
                         let whole = SourceID.app(app.id)
                         sourceCard(selected: model.selectedSource == whole, image: model.thumbnail(whole),
-                                   icon: appIcon(app), title: "Seluruh \(app.name)") {
+                                   icon: appIcon(app), title: L10n.entireAppTitle(app.name)) {
                             model.selectedSource = whole
                         }
                         ForEach(app.windows) { window in
@@ -173,18 +174,18 @@ extension NotchView {
     private func tabsSection(_ tabs: [BrowserTab], key: String) -> some View {
         let windowIDs = tabs.map(\.windowID).reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }
         return VStack(alignment: .leading, spacing: 4) {
-            sectionLabel("Tab · \(tabs.count)")
+            sectionLabel(L10n.tabsSectionHeader(tabs.count))
             ForEach(Array(windowIDs.enumerated()), id: \.element) { index, windowID in
                 let inWindow = tabs.filter { $0.windowID == windowID }
                 if windowIDs.count > 1 {
-                    Text("Jendela \(index + 1) · \(inWindow.count) tab")
+                    Text(L10n.windowGroupHeader(index + 1, tabs: inWindow.count))
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundColor(.white.opacity(0.4))
                         .padding(.leading, 4).padding(.top, index == 0 ? 0 : 4)
                 }
                 ForEach(inWindow) { tab in tabRow(tab, bundleID: key) }
             }
-            Text("Tab dari profil browser lain belum muncul? Pasang ekstensi Memoir di profil itu juga.")
+            Text(L10n.otherProfileHint)
                 .font(.system(size: 10))
                 .foregroundColor(.white.opacity(0.55))
                 .padding(.leading, 4).padding(.top, 2)
@@ -206,7 +207,7 @@ extension NotchView {
                     Image(systemName: "speaker.wave.2.fill").font(.system(size: 9)).foregroundColor(.white.opacity(0.6))
                 }
                 if tab.active {
-                    Text("aktif")
+                    Text(L10n.activeBadge)
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundColor(.white.opacity(0.6))
                         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -222,6 +223,7 @@ extension NotchView {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -281,12 +283,13 @@ extension NotchView {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// Browser belum tersambung: penjelasan + tombol Hubungkan.
     private func connectBox(_ app: AppItem) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Tab \(app.name) belum tersambung. Pastikan ekstensi Memoir (folder ChromeExtension) terpasang, lalu klik Hubungkan.")
+            Text(L10n.connectPrompt(app.name))
                 .font(.system(size: 10))
                 .foregroundColor(.white.opacity(0.6))
                 .fixedSize(horizontal: false, vertical: true)
@@ -301,7 +304,7 @@ extension NotchView {
             Button { model.reconnectBridge() } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "link").font(.system(size: 10, weight: .semibold))
-                    Text("Hubungkan").font(.system(size: 11, weight: .semibold))
+                    Text(L10n.connectButton).font(.system(size: 11, weight: .semibold))
                 }
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Color.accentColor))

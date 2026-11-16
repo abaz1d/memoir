@@ -11,6 +11,8 @@
 
 const HOST = 'local.memoir.bridge';
 const OFFSCREEN_URL = 'offscreen.html';
+const IS_ID = /^id\b/i.test(chrome.i18n?.getUILanguage?.() || navigator.language || '');
+const t = (id, en) => (IS_ID ? id : en);
 
 let port = null;
 let appConnected = false; // aplikasi Memoir sedang berjalan & tersambung
@@ -42,7 +44,7 @@ function connect() {
     if (err) console.warn('[Memoir] bridge terputus:', err);
     if (port !== p) return; // sambungan lama yang sengaja diputus
     port = null;
-    lastError = err || 'Sambungan ke Memoir terputus.';
+    lastError = err || t('Sambungan ke Memoir terputus.', 'Connection to Memoir was lost.');
     onAppGone();
   });
   updateBadge();
@@ -134,7 +136,10 @@ async function reconnect() {
   updateBadge();
   const connected = !!port && appConnected;
   if (!connected && port && !lastError) {
-    lastError = 'Penghubung Memoir berjalan, tapi aplikasi Memoir tidak menjawab. Pastikan Memoir sedang berjalan.';
+    lastError = t(
+      'Penghubung Memoir berjalan, tapi aplikasi Memoir tidak menjawab. Pastikan Memoir sedang berjalan.',
+      'The Memoir relay is running, but the Memoir app did not respond. Make sure Memoir is open.',
+    );
   }
   return { connected, error: connected ? null : lastError };
 }
@@ -181,7 +186,7 @@ chrome.tabs.onUpdated.addListener((_id, info) => {
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   if (pending?.tabId === tabId) {
-    send({ type: 'status', requestId: pending.requestId, state: 'error', message: 'Tab ditutup sebelum dikonfirmasi.' });
+    send({ type: 'status', requestId: pending.requestId, state: 'error', message: t('Tab ditutup sebelum dikonfirmasi.', 'Tab was closed before confirmation.') });
     pending = null;
     updateBadge();
   }
@@ -194,13 +199,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function requestCapture(tabId, requestId, audioOnly, maxHeight) {
   const fail = (message) => send({ type: 'status', requestId, state: 'error', message });
-  if (active) return fail('Masih ada tab lain yang sedang direkam.');
+  if (active) return fail(t('Masih ada tab lain yang sedang direkam.', 'Another tab is already being recorded.'));
 
   let tab;
   try {
     tab = await chrome.tabs.get(tabId);
   } catch {
-    return fail('Tab sudah ditutup.');
+    return fail(t('Tab sudah ditutup.', 'The tab has already been closed.'));
   }
   pending = {
     requestId,
@@ -227,7 +232,7 @@ async function requestCapture(tabId, requestId, audioOnly, maxHeight) {
 
 async function confirmCapture() {
   const p = pending;
-  if (!p) return { ok: false, error: 'Tidak ada permintaan rekam dari Memoir.' };
+  if (!p) return { ok: false, error: t('Tidak ada permintaan rekam dari Memoir.', 'No recording request from Memoir.') };
   try {
     const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: p.tabId });
     await ensureOffscreen();
@@ -239,7 +244,7 @@ async function confirmCapture() {
       audioOnly: p.audioOnly,
       maxHeight: p.maxHeight,
     });
-    if (!res?.ok) throw new Error(res?.error || 'Gagal mulai merekam.');
+    if (!res?.ok) throw new Error(res?.error || t('Gagal mulai merekam.', 'Failed to start recording.'));
     pending = null;
     active = {
       requestId: p.requestId,
@@ -356,19 +361,19 @@ function updateBadge() {
   saveState();
   let text = ' ';
   let color = '#1e8e3e'; // hijau: terhubung ke Memoir
-  let title = 'Memoir: terhubung';
+  let title = t('Memoir: terhubung', 'Memoir: connected');
   if (active) {
     text = 'REC';
     color = '#d93025';
-    title = `Memoir: merekam "${active.title}"`;
+    title = t(`Memoir: merekam "${active.title}"`, `Memoir: recording "${active.title}"`);
   } else if (pending) {
     text = '?';
     color = '#f29900';
-    title = 'Memoir: klik di sini untuk mulai merekam tab ini';
+    title = t('Memoir: klik di sini untuk mulai merekam tab ini', 'Memoir: click here to start recording this tab');
   } else if (!port || !appConnected) {
     text = '!';
     color = '#5f6368';
-    title = 'Memoir: aplikasi Memoir belum terhubung';
+    title = t('Memoir: aplikasi Memoir belum terhubung', 'Memoir: Memoir app not connected');
   }
   chrome.action.setBadgeText({ text });
   chrome.action.setBadgeBackgroundColor({ color });

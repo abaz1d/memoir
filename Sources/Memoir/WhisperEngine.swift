@@ -41,17 +41,17 @@ enum WhisperFailure: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noAudio:
-            return "Rekaman ini tidak punya track suara."
+            return L10n.whisperNoAudioTrack
         case .unreadable(let detail):
-            return "Suara rekaman tidak bisa dibaca (\(detail))."
+            return L10n.whisperUnreadable(detail)
         case .insufficientDiskSpace:
-            return "Ruang penyimpanan tidak cukup untuk mengunduh model Whisper (±600 MB)."
+            return L10n.whisperInsufficientDisk
         case .downloadFailed(let detail):
-            return "Gagal mengunduh model Whisper (\(detail))."
+            return L10n.whisperDownloadFailed(detail)
         case .corruptedModel:
-            return "File model Whisper rusak atau tidak cocok checksum-nya. Coba ulangi."
+            return L10n.whisperCorruptModel
         case .engineInitFailed:
-            return "Gagal memuat mesin Whisper large-v3-turbo."
+            return L10n.whisperInitFailed
         }
     }
 }
@@ -392,7 +392,7 @@ private enum AudioPCMExtractor {
         let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: settings)
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else {
-            throw WhisperFailure.unreadable("format suara tidak didukung")
+            throw WhisperFailure.unreadable(L10n.whisperUnsupportedAudioFormat)
         }
         reader.add(output)
         guard reader.startReading() else {
@@ -423,7 +423,7 @@ private enum AudioPCMExtractor {
             let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
                 sample, at: 0, frameCount: Int32(frames), into: buffer.mutableAudioBufferList)
             guard status == noErr, let ptr = buffer.floatChannelData?[0] else {
-                throw WhisperFailure.unreadable("gagal menyalin buffer audio")
+                throw WhisperFailure.unreadable(L10n.whisperBufferCopyFailed)
             }
             let byteCount = Int(frames) * MemoryLayout<Float>.stride
             try handle.write(contentsOf: UnsafeRawBufferPointer(start: ptr, count: byteCount))
@@ -431,7 +431,7 @@ private enum AudioPCMExtractor {
         }
 
         if reader.status == .failed {
-            throw reader.error ?? WhisperFailure.unreadable("pembacaan terhenti")
+            throw reader.error ?? WhisperFailure.unreadable(L10n.whisperReaderStopped)
         }
         return totalSamples
     }
@@ -821,7 +821,7 @@ private actor WhisperRuntime {
 
         if flag.isCancelled { throw CancellationError() }
         guard rc == 0 else {
-            throw WhisperFailure.unreadable("kode whisper \(rc)")
+            throw WhisperFailure.unreadable(L10n.whisperRuntimeCode(rc))
         }
 
         let nSegments = whisper_full_n_segments_from_state(state)

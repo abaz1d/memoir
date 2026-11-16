@@ -69,8 +69,8 @@ struct NotchView: View {
             // Penanganan klik dilakukan oleh monitor .leftMouseDown di NotchController agar selalu responsif meski panel tidak aktif.
             if model.expanded && model.phase == .recording {
                 Color.black.opacity(0.01)
-                    .frame(width: size.width, height: max(model.topInset, 28))
-                    .help("Klik dua kali di sini: tandai momen")
+                    .frame(width: size.width, height: max(model.topInset, 24))
+                    .help(L10n.topBarDoubleClickHelp)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -89,7 +89,7 @@ struct NotchView: View {
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundColor(.white.opacity(0.75))
         }
-        .accessibilityLabel("Memoir notch panel")
+        .accessibilityLabel(L10n.notchPanelA11y)
     }
 
     // MARK: - Tertutup (sedang merekam)
@@ -147,12 +147,12 @@ struct NotchView: View {
                 Label(mark.timeText, systemImage: "mappin")
                     .foregroundColor(.green)
             } else if model.mutedSpeech {
-                Text("Mic mute")
+                Text(L10n.mutedSpeechCollapsed)
                     .foregroundColor(.orange)
                     .modifier(Pulse(active: true))
             } else {
-                Text(model.phase == .saving ? "Menyimpan"
-                     : model.phase == .waiting ? "Cek \(model.activeBrowserName)"
+                Text(model.phase == .saving ? L10n.savingShort
+                     : model.phase == .waiting ? L10n.checkBrowser(model.activeBrowserName)
                      : model.elapsedText)
                     .foregroundColor(.white)
                     .lineLimit(1)
@@ -239,6 +239,7 @@ struct NotchView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
             pager(current: current, last: last)
@@ -274,7 +275,7 @@ struct NotchView: View {
     private func page(for mode: RecordingMode) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(mode == .tab && model.audioOnly
-                 ? "Meeting online: cuma suara dari sumber yang dipilih"
+                 ? L10n.modeOnlineAudioOnlyHint
                  : mode.hint)
                 .font(.system(size: 11))
                 .foregroundColor(.white.opacity(0.55))
@@ -292,7 +293,7 @@ struct NotchView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "record.circle.fill")
-                        Text("Mulai Rekam").font(.system(size: 13, weight: .semibold))
+                        Text(L10n.startRecording).font(.system(size: 13, weight: .semibold))
                     }
                 }
                 .disabled(mode == .tab && model.selectedSource == nil)
@@ -308,21 +309,21 @@ struct NotchView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text("Menunggu Anda di \(browser)")
+                Text(L10n.waitingInBrowser(browser))
                     .font(.system(size: 14, weight: .semibold))
             }
             VStack(alignment: .leading, spacing: 8) {
                 waitingStep(1) {
                     HStack(spacing: 5) {
-                        Text("Klik ikon")
+                        Text(L10n.clickIconPrefix)
                         ZStack(alignment: .topTrailing) {
                             Circle().fill(Color.red).frame(width: 12, height: 12)
                             Circle().fill(Color.orange).frame(width: 7, height: 7).offset(x: 3, y: -3)
                         }
-                        Text("Memoir di toolbar \(browser)")
+                        Text(L10n.memoirInToolbar(browser))
                     }
                 }
-                waitingStep(2) { Text("Tekan Rekam") }
+                waitingStep(2) { Text(L10n.pressRecordStep) }
             }
             .font(.system(size: 12))
             .padding(10)
@@ -331,7 +332,7 @@ struct NotchView: View {
             NotchActionButton(fill: Color.white.opacity(0.18)) {
                 model.stop()
             } label: {
-                Text("Batal").font(.system(size: 13, weight: .semibold))
+                Text(L10n.cancel).font(.system(size: 13, weight: .semibold))
             }
         }
         .padding(.top, 4)
@@ -350,7 +351,7 @@ struct NotchView: View {
     private var audioOnlyToggle: some View {
         HStack(spacing: 9) {
             Image(systemName: "waveform").font(.system(size: 12)).foregroundColor(.white.opacity(0.75))
-            Text("Audio saja").font(.system(size: 12, weight: .semibold))
+            Text(L10n.audioOnly).font(.system(size: 12, weight: .semibold))
             Toggle("", isOn: $model.audioOnly)
                 .toggleStyle(.switch)
                 .labelsHidden()
@@ -362,7 +363,7 @@ struct NotchView: View {
                               selection: $model.resolution,
                               horizontalPadding: 7,
                               title: \.title)
-                    .help("Resolusi rekaman")
+                    .help(L10n.resolutionHelp)
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
@@ -378,13 +379,13 @@ struct NotchView: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: model.onlineMic ? "mic.fill" : "mic.slash.fill")
-                Text(model.onlineMic ? "Mic ikut" : "Mic mati")
+                Text(model.onlineMic ? L10n.onlineMicOn : L10n.onlineMicOff)
                     .font(.system(size: 11, weight: .semibold))
             }
             .foregroundColor(model.onlineMic ? .white : .white.opacity(0.65))
         }
-        .accessibilityLabel(model.onlineMic ? "Mikrofon ikut direkam" : "Mikrofon mati")
-        .help(model.onlineMic ? "Mic ikut direkam — klik untuk mematikan" : "Mic tidak direkam — klik untuk ikut merekam suara Anda")
+        .accessibilityLabel(model.onlineMic ? L10n.onlineMicOnA11y : L10n.onlineMicOffA11y)
+        .help(model.onlineMic ? L10n.onlineMicOnHelp : L10n.onlineMicOffHelp)
     }
 
     private var recordingContent: some View {
@@ -399,11 +400,11 @@ struct NotchView: View {
             if model.mutedSpeech {
                 HStack(spacing: 8) {
                     Image(systemName: "mic.slash.fill").foregroundColor(.orange)
-                    Text("Anda sedang bicara, tapi mic masih mute")
+                    Text(L10n.mutedSpeechBanner)
                         .font(.system(size: 12, weight: .medium))
                     Spacer(minLength: 0)
                     Button { model.toggleMute() } label: {
-                        Text("Unmute")
+                        Text(L10n.unmute)
                             .font(.system(size: 11, weight: .semibold))
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(RoundedRectangle(cornerRadius: 7).fill(Color.orange))
@@ -444,7 +445,7 @@ struct NotchView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "stop.fill")
-                        Text("Stop & Simpan").font(.system(size: 13, weight: .semibold))
+                        Text(L10n.stopAndSave).font(.system(size: 13, weight: .semibold))
                     }
                 }
             }
@@ -469,14 +470,14 @@ struct NotchView: View {
                 .frame(width: 18)
                 .foregroundColor(.white)
         }
-        .accessibilityLabel("Tandai momen")
-        .help("Tandai momen penting (⌘⇧M)")
+        .accessibilityLabel(L10n.markMomentA11y)
+        .help(L10n.markMomentHelp)
     }
 
     private var savingContent: some View {
         HStack(spacing: 10) {
             ProgressView().controlSize(.small)
-            Text("Menyimpan rekaman…").font(.system(size: 13))
+            Text(L10n.savingRecording).font(.system(size: 13))
         }
         .padding(.top, 8)
     }
@@ -487,7 +488,7 @@ struct NotchView: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
-                Text(model.isPaused ? "Lanjut" : "Jeda").font(.system(size: 13, weight: .semibold))
+                Text(model.isPaused ? L10n.resume : L10n.pause).font(.system(size: 13, weight: .semibold))
             }
         }
     }
@@ -500,16 +501,16 @@ struct NotchView: View {
             HStack(spacing: 6) {
                 Image(systemName: muted ? "mic.slash.fill" : "mic.fill")
                 if !compact {
-                    Text(muted ? "Unmute" : "Mute").font(.system(size: 13, weight: .semibold))
+                    Text(muted ? L10n.unmute : L10n.mute).font(.system(size: 13, weight: .semibold))
                 }
             }
         }
         .disabled(!model.canToggleMicDuringRecording)
         .opacity(model.canToggleMicDuringRecording ? 1 : 0.45)
-        .accessibilityLabel(muted ? "Unmute mikrofon" : "Mute mikrofon")
+        .accessibilityLabel(muted ? L10n.unmuteMicA11y : L10n.muteMicA11y)
         .help(!model.canToggleMicDuringRecording
-              ? "Aktifkan \"Mic ikut\" sebelum mulai rekam layar atau jendela"
-              : (muted ? "Mic mati — klik untuk menyalakan" : "Mic nyala — klik untuk mematikan"))
+              ? L10n.micRequiresPreEnableHelp
+              : (muted ? L10n.micMutedHelp : L10n.micLiveHelp))
     }
 
     private var footer: some View {
@@ -530,8 +531,8 @@ struct NotchView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(model.isPinned ? "Lepas pin panel" : "Tahan panel tetap terbuka")
-                .help(model.isPinned ? "Panel ditahan terbuka — klik untuk melepas" : "Tahan panel tetap terbuka")
+                .accessibilityLabel(model.isPinned ? L10n.unpinA11y : L10n.pinA11y)
+                .help(model.isPinned ? L10n.pinnedHelp : L10n.pinA11y)
 
                 if !inPanel {
                     Button { model.showingSettings = true } label: {
@@ -542,8 +543,8 @@ struct NotchView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Pengaturan")
-                    .help("Pengaturan")
+                    .accessibilityLabel(L10n.settingsTitle)
+                    .help(L10n.settingsTitle)
                 }
                 Button {
                     if inPanel {
@@ -553,7 +554,7 @@ struct NotchView: View {
                         model.showingLibrary = true
                     }
                 } label: {
-                    Label(inPanel ? "Kembali" : "Rekaman", systemImage: inPanel ? "chevron.left" : "list.bullet")
+                    Label(inPanel ? L10n.backTitle : L10n.recordingsTitle, systemImage: inPanel ? "chevron.left" : "list.bullet")
                         .font(.system(size: 10, weight: .medium))
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(Capsule().fill(Color.white.opacity(0.12)))
@@ -567,9 +568,12 @@ struct NotchView: View {
 
     private func statusBanner(_ text: String) -> some View {
         let lower = text.lowercased()
-        let isWarning = lower.contains("gagal") || lower.contains("berhenti")
-            || lower.contains("belum") || lower.contains("izin")
-            || lower.contains("dipakai") || lower.contains("tidak")
+        let warningTokens = [
+            "gagal", "berhenti", "belum", "izin", "dipakai", "tidak",
+            "failed", "stopped", "not ", "permission", "disabled", "no ",
+            "allow", "cannot", "can't", "cancelled", "canceled", "lost", "empty", "select "
+        ]
+        let isWarning = warningTokens.contains { lower.contains($0) }
         let tint: Color = isWarning ? .orange : .green
         let icon = isWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
         return HStack(spacing: 5) {
@@ -585,7 +589,7 @@ struct NotchView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Tutup pesan status")
+            .accessibilityLabel(L10n.dismissBannerA11y)
         }
         .padding(.horizontal, 7).padding(.vertical, 3)
         .background(Capsule().fill(tint.opacity(0.14)))

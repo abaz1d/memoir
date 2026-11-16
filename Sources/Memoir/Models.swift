@@ -8,8 +8,8 @@ enum RecordingMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .tab: return "Online"
-        case .voiceMemo: return "Offline"
+        case .tab: return L10n.modeOnline
+        case .voiceMemo: return L10n.modeOffline
         }
     }
     var icon: String {
@@ -20,8 +20,8 @@ enum RecordingMode: String, CaseIterable, Identifiable {
     }
     var hint: String {
         switch self {
-        case .tab: return "Meeting online: video + suara dari sumber yang dipilih"
-        case .voiceMemo: return "Meeting tatap muka: rekam dari mikrofon"
+        case .tab: return L10n.modeOnlineHint
+        case .voiceMemo: return L10n.modeOfflineHint
         }
     }
 }
@@ -40,9 +40,9 @@ enum MemoOutput: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .gabung: return "Gabung"
-        case .terpisah: return "Terpisah"
-        case .keduanya: return "Keduanya"
+        case .gabung: return L10n.memoMerged
+        case .terpisah: return L10n.memoSeparate
+        case .keduanya: return L10n.memoBoth
         }
     }
 }
@@ -67,7 +67,7 @@ enum VideoResolution: Int, CaseIterable, Identifiable {
     var id: Int { rawValue }
     var title: String {
         switch self {
-        case .native: return "Asli"
+        case .native: return L10n.resolutionNative
         case .p1080: return "1080p"
         case .p720: return "720p"
         }
@@ -100,12 +100,25 @@ struct RecordingFile: Identifiable, Hashable {
 enum LibraryFilter: String, CaseIterable, Identifiable {
     case semua = "Semua", audio = "Audio", video = "Video"
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .semua: return L10n.filterAll
+        case .audio: return L10n.filterAudio
+        case .video: return L10n.filterVideo
+        }
+    }
 }
 
 /// Isi detail rekaman: player + penanda + potong, atau transkripnya.
 enum DetailTab: String, CaseIterable, Identifiable {
     case putar = "Putar", transkrip = "Transkrip"
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .putar: return L10n.detailPlayTab
+        case .transkrip: return L10n.detailTranscriptTab
+        }
+    }
 }
 
 /// Tab di pemilih sumber (gaya Discord).

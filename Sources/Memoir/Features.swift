@@ -55,10 +55,10 @@ final class HotKeys {
 
         var title: String {
             switch self {
-            case .toggleRecord: return "Mulai / Stop rekam"
-            case .togglePause: return "Jeda / Lanjut"
-            case .toggleMute: return "Mute / Unmute mic"
-            case .mark: return "Tandai momen"
+            case .toggleRecord: return L10n.hotkeyToggleRecord
+            case .togglePause: return L10n.hotkeyTogglePause
+            case .toggleMute: return L10n.hotkeyToggleMute
+            case .mark: return L10n.hotkeyMark
             }
         }
     }

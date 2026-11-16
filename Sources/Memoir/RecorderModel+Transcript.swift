@@ -23,7 +23,7 @@ extension RecorderModel {
         // Sudah antre atau sedang berjalan.
         if let job = transcriptJobs[url], !job.isFailed { return }
         guard Self.isPlayable(url) else {
-            message = "Format \(url.pathExtension.uppercased()) belum bisa ditranskrip."
+            message = L10n.transcriptUnsupportedMessage(url.pathExtension.uppercased())
             return
         }
         transcriptJobs[url] = .queued
@@ -100,11 +100,11 @@ extension RecorderModel {
             if let index = library.firstIndex(where: { $0.url == url }) { library[index].hasTranscript = true }
             if openedRecording?.url == url { detailTranscript = transcript }
             message = transcript.segments.isEmpty
-                ? "Transkrip kosong: tidak ada ucapan yang dikenali di \(name)."
-                : "Transkrip selesai: \(name)"
+                ? L10n.transcriptEmptyResultMessage(name)
+                : L10n.transcriptDoneMessage(name)
         } else {
-            transcriptJobs[url] = .failed(failure ?? "Transkrip gagal.")
-            message = "Transkrip gagal: \(name)"
+            transcriptJobs[url] = .failed(failure ?? L10n.transcriptFailedGeneric)
+            message = L10n.transcriptFailedMessage(name)
         }
     }
 
@@ -121,7 +121,7 @@ extension RecorderModel {
         guard let transcript = detailTranscript else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(transcript.plainText, forType: .string)
-        message = "Transkrip disalin."
+        message = L10n.transcriptCopiedMessage
     }
 
     /// Simpan sebagai .txt di sebelah rekamannya, lalu tampilkan di Finder.
@@ -130,10 +130,10 @@ extension RecorderModel {
         let dest = file.url.deletingPathExtension().appendingPathExtension("txt")
         do {
             try transcript.plainText.write(to: dest, atomically: true, encoding: .utf8)
-            message = "Tersimpan: \(dest.lastPathComponent)"
+            message = L10n.savedSingleMessage(dest.lastPathComponent)
             NSWorkspace.shared.activateFileViewerSelecting([dest])
         } catch {
-            message = "Gagal menyimpan transkrip: \(error.localizedDescription)"
+            message = L10n.transcriptSaveFailedMessage(error.localizedDescription)
         }
     }
 }

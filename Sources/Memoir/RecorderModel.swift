@@ -14,12 +14,21 @@ struct NotchLayoutKey: Hashable {
     let mutedSpeech: Bool
     let hasMessage: Bool
     let micListRows: Int
+    let noMics: Bool
     let multiMic: Bool
     let topInset: CGFloat
+    let language: AppLanguage
 }
 
 @MainActor
 final class RecorderModel: ObservableObject {
+    @Published var language: AppLanguage = Prefs.raw("memoir.language", default: .system) {
+        didSet {
+            Prefs.set("memoir.language", language.rawValue)
+            L10n.language = language
+            NotificationCenter.default.post(name: .memoirLanguageChanged, object: nil)
+        }
+    }
     @Published var mode: RecordingMode = .tab {
         didSet {
             if mode == .tab, phase == .idle { refreshSources() }
@@ -228,6 +237,7 @@ final class RecorderModel: ObservableObject {
     var micOffset: Double = 0
 
     init() {
+        L10n.language = language
         bridge.onTabs = { [weak self] bundle, tabs in
             Task { @MainActor in self?.updateTabs(bundle: bundle, tabs: tabs) }
         }
@@ -288,7 +298,7 @@ final class RecorderModel: ObservableObject {
             Task { @MainActor in
                 guard let self, self.phase == .recording else { return }
                 self.stop()
-                self.message = "Rekaman berhenti: jendela ditutup atau izin dicabut."
+                self.message = L10n.recordingInterruptedMessage
             }
         }
     }
@@ -326,7 +336,7 @@ final class RecorderModel: ObservableObject {
     }
 
     var activeLabel: (title: String, icon: String) {
-        if activeAudioOnly && activeMode == .tab { return ("Online · audio", "waveform") }
+        if activeAudioOnly && activeMode == .tab { return (L10n.onlineAudioLabel, "waveform") }
         return (activeMode.title, activeMode.icon)
     }
 
@@ -350,8 +360,10 @@ final class RecorderModel: ObservableObject {
                        mutedSpeech: mutedSpeech,
                        hasMessage: message != nil,
                        micListRows: min(max(mics.count, 1), 4),
+                       noMics: mics.isEmpty,
                        multiMic: selectedMicIDs.count > 1,
-                       topInset: topInset)
+                       topInset: topInset,
+                       language: language)
     }
 
     func recordMeasuredHeight(_ height: CGFloat) {
@@ -485,7 +497,7 @@ final class RecorderModel: ObservableObject {
                 micPermission = AVCaptureDevice.authorizationStatus(for: .audio)
                 guard granted, self.tabSession?.requestID == session.requestID, self.phase == .recording else {
                     if !granted {
-                        self.message = "Izinkan mikrofon di System Settings → Privacy & Security → Microphone."
+                        self.message = L10n.micPermissionSettingsMessage
                     }
                     return
                 }
@@ -538,7 +550,7 @@ final class RecorderModel: ObservableObject {
                 switch mode {
                 case .tab:
                     guard let selected = selectedSource, isAvailable(selected) else {
-                        message = "Pilih dulu layar, aplikasi, jendela, atau tab yang mau direkam."
+                        message = L10n.selectSourceFirstMessage
                         return
                     }
                     let onlyAudio = audioOnly
@@ -548,7 +560,7 @@ final class RecorderModel: ObservableObject {
                         return
                     }
                     guard let capture = captureFilter(for: selected) else {
-                        message = "Sumber tidak ditemukan lagi. Tekan ↻ lalu pilih ulang."
+                        message = L10n.sourceNotFoundMessage
                         return
                     }
                     source = onlyAudio
@@ -556,16 +568,16 @@ final class RecorderModel: ObservableObject {
                         : .video(capture.0, pointSize: capture.1, scale: capture.2, includeMic: micGranted)
                     finalURL = dir.appendingPathComponent(base + (onlyAudio ? " (audio).m4a" : ".mp4"))
                     activeAudioOnly = onlyAudio
-                    if wantsMic && !micGranted { message = "Mic tidak diizinkan — merekam tanpa suara Anda." }
+                    if wantsMic && !micGranted { message = L10n.onlineMicDeniedMessage }
 
                 case .voiceMemo:
                     guard micGranted else {
-                        message = "Izinkan mikrofon untuk Memoir di System Settings → Privacy & Security → Microphone."
+                        message = L10n.micPermissionVoiceMemoMessage
                         return
                     }
                     let ids = selectedMicIDs.filter { id in mics.contains { $0.id == id } }
                     guard !ids.isEmpty else {
-                        message = "Pilih minimal satu mikrofon."
+                        message = L10n.selectAtLeastOneMicMessage
                         return
                     }
                     source = .microphones(ids)
@@ -584,9 +596,7 @@ final class RecorderModel: ObservableObject {
                 beginRecordingClock()
             } catch {
                 phase = .idle
-                message = mode == .voiceMemo
-                    ? "Gagal mulai merekam: \(error.localizedDescription)"
-                    : "Gagal mulai merekam. Pastikan izin Screen & System Audio Recording aktif. (\(error.localizedDescription))"
+                message = L10n.startRecordingFailed(error.localizedDescription, isVoiceMemo: mode == .voiceMemo)
             }
         }
     }
@@ -616,7 +626,7 @@ final class RecorderModel: ObservableObject {
         // Masih menunggu konfirmasi di Chrome: batalkan.
         if phase == .waiting {
             if let session = tabSession { bridge.cancel(requestID: session.requestID) }
-            endTabSession(message: "Rekam tab dibatalkan.")
+            endTabSession(message: L10n.tabCancelledMessage)
             return
         }
         guard phase == .recording else {
@@ -643,7 +653,7 @@ final class RecorderModel: ObservableObject {
                 // Bridge pun tidak punya rekamannya lagi: tetap kembalikan notch ke keadaan normal.
                 if self.tabSession?.requestID == session.requestID, self.phase == .saving {
                     self.handleTabFinished(requestID: session.requestID, file: nil, ext: "webm",
-                                           error: "Browser tidak merespons saat menyimpan.")
+                                           error: L10n.browserUnresponsiveOnSave)
                 }
             }
             return
@@ -683,9 +693,9 @@ final class RecorderModel: ObservableObject {
         lastFiles = files
         if !markers.isEmpty { files.forEach { MarkerStore.save(markers, for: $0) } }
         switch files.count {
-        case 0: message = "Rekaman kosong: tidak ada gambar/suara yang diterima, jadi tidak ada file yang disimpan."
-        case 1: message = "Tersimpan: \(files[0].lastPathComponent)"
-        default: message = "Tersimpan \(files.count) file: " + files.map(\.lastPathComponent).joined(separator: ", ")
+        case 0: message = L10n.emptyRecordingMessage
+        case 1: message = L10n.savedSingleMessage(files[0].lastPathComponent)
+        default: message = L10n.savedMultipleMessage(count: files.count, list: files.map(\.lastPathComponent).joined(separator: ", "))
         }
         if let note, !note.isEmpty { message = (message ?? "") + " " + note }
     }

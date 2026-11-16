@@ -3,6 +3,8 @@
 const app = document.getElementById('app');
 const ask = (type) => chrome.runtime.sendMessage({ target: 'background', type });
 const close = () => window.close();
+const IS_ID = /^id\b/i.test(chrome.i18n?.getUILanguage?.() || navigator.language || '');
+const t = (id, en) => (IS_ID ? id : en);
 
 let timer = null;
 
@@ -85,23 +87,24 @@ async function render() {
   const st = await ask('popupState');
 
   if (st?.active) {
-    const timerPill = pill('rec timer', 'Merekam 00:00');
+    const recWord = t('Merekam', 'Recording');
+    const timerPill = pill('rec timer', `${recWord} 00:00`);
     const tick = () => {
       const s = Math.max(0, Math.floor((Date.now() - st.active.startedAt) / 1000));
       const mm = String(Math.floor(s / 60)).padStart(2, '0');
       const ss = String(s % 60).padStart(2, '0');
-      timerPill.lastChild.textContent = `Merekam ${mm}:${ss}`;
+      timerPill.lastChild.textContent = `${recWord} ${mm}:${ss}`;
     };
     view({
       status: timerPill,
-      title: 'Sedang merekam tab ini',
-      body: [tabCard(st.active, st.active.audioOnly ? 'Suara saja' : 'Video + suara')],
+      title: t('Sedang merekam tab ini', 'Recording this tab'),
+      body: [tabCard(st.active, st.active.audioOnly ? t('Suara saja', 'Audio only') : t('Video + suara', 'Video + audio'))],
       actions: [
         {
-          label: 'Berhenti & simpan',
+          label: t('Berhenti & simpan', 'Stop & save'),
           kind: 'primary',
           run: async (b) => {
-            busy(b, 'Menyimpan…');
+            busy(b, t('Menyimpan…', 'Saving…'));
             await ask('stop');
             close();
           },
@@ -115,19 +118,19 @@ async function render() {
 
   if (st?.pending) {
     return view({
-      status: pill('wait', 'Menunggu Anda'),
-      title: 'Rekam tab ini?',
-      note: 'Diminta dari notch Memoir.',
-      body: [tabCard(st.pending, st.pending.audioOnly ? 'Suara saja' : 'Video + suara')],
+      status: pill('wait', t('Menunggu Anda', 'Waiting for you')),
+      title: t('Rekam tab ini?', 'Record this tab?'),
+      note: t('Diminta dari notch Memoir.', 'Requested from the Memoir notch.'),
+      body: [tabCard(st.pending, st.pending.audioOnly ? t('Suara saja', 'Audio only') : t('Video + suara', 'Video + audio'))],
       actions: [
         {
-          label: 'Batal',
+          label: t('Batal', 'Cancel'),
           run: async () => {
             await ask('cancel');
             close();
           },
         },
-        { label: 'Rekam', kind: 'primary', run: confirm },
+        { label: t('Rekam', 'Record'), kind: 'primary', run: confirm },
       ],
     });
   }
@@ -135,61 +138,79 @@ async function render() {
   if (!st?.connected) return disconnectedView(st);
 
   view({
-    status: pill('ok', 'Terhubung'),
-    title: 'Siap merekam',
-    note: 'Pilih tab yang mau direkam dari notch Memoir di MacBook Anda. Setelah itu klik ikon ini, lalu Rekam.',
+    status: pill('ok', t('Terhubung', 'Connected')),
+    title: t('Siap merekam', 'Ready to record'),
+    note: t(
+      'Pilih tab yang mau direkam dari notch Memoir di MacBook Anda. Setelah itu klik ikon ini, lalu Rekam.',
+      'Choose a tab to record from the Memoir notch on your Mac. Then click this icon and press Record.',
+    ),
   });
 }
 
 function disconnectedView(st, error = st?.error) {
   view({
-    status: pill('', 'Belum terhubung'),
-    title: 'Memoir belum terhubung',
-    note: 'Pastikan aplikasi Memoir sedang berjalan di Mac ini, lalu klik Hubungkan.',
+    status: pill('', t('Belum terhubung', 'Not connected')),
+    title: t('Memoir belum terhubung', 'Memoir isn\'t connected'),
+    note: t(
+      'Pastikan aplikasi Memoir sedang berjalan di Mac ini, lalu klik Hubungkan.',
+      'Make sure the Memoir app is running on this Mac, then click Connect.',
+    ),
     body: error ? [el('div', 'error', explain(error, st?.id))] : [],
-    actions: [{ label: 'Hubungkan', kind: 'blue', run: connect }],
+    actions: [{ label: t('Hubungkan', 'Connect'), kind: 'blue', run: connect }],
   });
 }
 
 async function connect(button) {
-  busy(button, 'Menghubungkan…');
+  busy(button, t('Menghubungkan…', 'Connecting…'));
   const res = await ask('reconnect');
   if (res?.connected) return render();
   disconnectedView(await ask('popupState'), res?.error);
 }
 
 async function confirm(button) {
-  busy(button, 'Memulai…');
+  busy(button, t('Memulai…', 'Starting…'));
   const res = await ask('confirm');
   if (res?.ok) return close();
 
   if (res?.needsIconClick) {
     return view({
-      status: pill('wait', 'Menunggu Anda'),
-      title: 'Klik ikon Memoir sekali lagi',
-      note: 'Chrome hanya mengizinkan rekam tab dari klik Anda pada ikon Memoir di toolbar. Tutup jendela ini, klik ikonnya, lalu Rekam.',
-      actions: [{ label: 'Oke', kind: 'blue', run: close }],
+      status: pill('wait', t('Menunggu Anda', 'Waiting for you')),
+      title: t('Klik ikon Memoir sekali lagi', 'Click the Memoir icon once more'),
+      note: t(
+        'Chrome hanya mengizinkan rekam tab dari klik Anda pada ikon Memoir di toolbar. Tutup jendela ini, klik ikonnya, lalu Rekam.',
+        'Chrome only allows tab capture from a direct click on the Memoir toolbar icon. Close this popup, click the icon, then press Record.',
+      ),
+      actions: [{ label: t('Oke', 'OK'), kind: 'blue', run: close }],
     });
   }
 
   view({
-    status: pill('', 'Gagal'),
-    title: 'Gagal merekam',
-    body: [el('div', 'error', res?.error || 'Terjadi kesalahan.')],
-    actions: [{ label: 'Tutup', run: close }],
+    status: pill('', t('Gagal', 'Failed')),
+    title: t('Gagal merekam', 'Recording failed'),
+    body: [el('div', 'error', res?.error || t('Terjadi kesalahan.', 'Something went wrong.'))],
+    actions: [{ label: t('Tutup', 'Close'), run: close }],
   });
 }
 
 /** Pesan error Chrome -> penjelasan yang bisa ditindaklanjuti. */
 function explain(error, id) {
   if (/not found/i.test(error)) {
-    return 'Memoir belum terdaftar di Chrome. Jalankan Memoir (./build.sh run), lalu klik Hubungkan lagi.';
+    return t(
+      'Memoir belum terdaftar di Chrome. Jalankan Memoir (./build.sh run), lalu klik Hubungkan lagi.',
+      'Memoir isn\'t registered in Chrome yet. Launch Memoir (./build.sh run), then click Connect again.',
+    );
   }
   if (/forbidden/i.test(error)) {
-    return `ID ekstensi ini (${id}) tidak diizinkan Memoir. Pasang ulang dari folder ChromeExtension; ID harus neplfdlhkfgdbfpplbainciicpfecejh.`;
+    return t(
+      `ID ekstensi ini (${id}) tidak diizinkan Memoir. Pasang ulang dari folder ChromeExtension; ID harus neplfdlhkfgdbfpplbainciicpfecejh.`,
+      `This extension ID (${id}) isn't permitted by Memoir. Reinstall from the ChromeExtension folder; the ID must be neplfdlhkfgdbfpplbainciicpfecejh.`,
+    );
   }
   if (/exited|communicating/i.test(error)) {
-    return `Penghubung Memoir gagal berjalan (${error}). Buka Memoir, lalu di notch klik Hubungkan pada halaman Google Chrome.`;
+    return t(
+      `Penghubung Memoir gagal berjalan (${error}). Buka Memoir, lalu di notch klik Hubungkan pada halaman Google Chrome.`,
+      `The Memoir relay failed to run (${error}). Open Memoir, then click Connect on the Google Chrome page in the notch.`,
+    );
   }
   return error;
 }

@@ -92,7 +92,13 @@ final class NotchController {
         }) { mouseMonitors.append(click) }
         if let globalClick = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] event in
             let count = event.clickCount
-            Task { @MainActor in self?.handleTopBarClick(clickCount: count) }
+            Task { @MainActor in
+                guard let self else { return }
+                if self.panel.firstResponder is NSTextView {
+                    self.panel.makeFirstResponder(nil)
+                }
+                self.handleTopBarClick(clickCount: count)
+            }
         }) { mouseMonitors.append(globalClick) }
 
         let idle = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -121,7 +127,7 @@ final class NotchController {
         guard model.expanded,
               model.phase == .recording,
               let screen else { return }
-        let topHeight = max(model.topInset, 32) + 4
+        let topHeight = model.topInset + (model.hasNotch ? 4 : 2)
         let topBarRect = NSRect(
             x: screen.frame.midX - model.expandedSize.width / 2,
             y: screen.frame.maxY - topHeight,
@@ -212,6 +218,9 @@ final class NotchController {
     private func setExpanded(_ value: Bool) {
         // Saat tertutup, klik diteruskan ke aplikasi di bawahnya.
         panel.ignoresMouseEvents = !value
+        if !value, panel.firstResponder is NSTextView {
+            panel.makeFirstResponder(nil)
+        }
         setFastTimer(value)
         if value, model.phase == .idle, !model.showingLibrary, !model.showingSettings {
             if model.mode == .tab { model.refreshSources() }

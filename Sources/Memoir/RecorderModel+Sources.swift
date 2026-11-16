@@ -5,8 +5,7 @@ import ScreenCaptureKit
 extension RecorderModel {
     // MARK: - Sumber rekaman (layar / aplikasi / jendela / tab)
 
-    private static let screenPermissionMessage =
-        "Izinkan Memoir di System Settings → Privacy & Security → Screen & System Audio Recording, lalu buka ulang Memoir."
+    private static var screenPermissionMessage: String { L10n.screenPermissionMessage }
 
     func refreshSources(promptIfNeeded: Bool = false) {
         refreshBridgeInfo()
@@ -69,9 +68,9 @@ extension RecorderModel {
             let listening = await bridge.restart()
             refreshBridgeInfo()
             if listening {
-                message = "Memoir sudah siap. Sekarang klik ikon Memoir di toolbar browser, lalu Hubungkan."
+                message = L10n.bridgeReadyMessage
             } else {
-                message = "Gagal membuka sambungan di ~/Library/Application Support/Memoir. Coba buka ulang Memoir."
+                message = L10n.bridgeSocketFailedMessage
             }
         }
     }
@@ -83,10 +82,9 @@ extension RecorderModel {
         }
         let conns = bridge.connectionSummary
         bridgeInfo = [
-            names.isEmpty ? "Terdaftar di: belum ada browser" : "Terdaftar di: " + names.joined(separator: ", "),
-            bridge.isListening ? "Sambungan Memoir: siap" : "Sambungan Memoir: gagal dibuka",
-            conns.isEmpty ? "Browser tersambung: belum ada"
-                : "Browser tersambung: " + conns.map { "\($0.bundleID) · \($0.tabs) tab" }.joined(separator: ", "),
+            L10n.bridgeRegisteredLine(names),
+            L10n.bridgeListeningLine(bridge.isListening),
+            L10n.bridgeConnectedLine(conns),
         ]
     }
 
@@ -138,13 +136,13 @@ extension RecorderModel {
         guard let source = selectedSource else { return nil }
         switch source {
         case .display(let id):
-            return displays.first { $0.id == id }.map { "Layar penuh · \($0.name)" }
+            return displays.first { $0.id == id }.map { L10n.selectedDisplay($0.name) }
         case .app(let pid):
-            return apps.first { $0.id == pid }.map { "Seluruh aplikasi · \($0.name)" }
+            return apps.first { $0.id == pid }.map { L10n.selectedApp($0.name) }
         case .window(let wid):
-            return apps.flatMap(\.windows).first { $0.id == wid }.map { "Jendela · \($0.title)" }
+            return apps.flatMap(\.windows).first { $0.id == wid }.map { L10n.selectedWindow($0.title) }
         case .tab(let bundle, let tabID):
-            return browserTabs[bundle]?.first { $0.id == tabID }.map { "Tab · \($0.title)" }
+            return browserTabs[bundle]?.first { $0.id == tabID }.map { L10n.selectedTab($0.title) }
         }
     }
 
@@ -244,7 +242,7 @@ extension RecorderModel {
     }
 
     private static func displayName(_ display: SCDisplay, index: Int) -> String {
-        screen(for: display.displayID)?.localizedName ?? "Layar \(index + 1)"
+        screen(for: display.displayID)?.localizedName ?? L10n.fallbackDisplayName(index + 1)
     }
 
     /// Layar tempat jendela terbesar aplikasi berada.

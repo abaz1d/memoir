@@ -136,6 +136,7 @@ struct NetworkStatsView: View {
     @ObservedObject var monitor: NetworkMonitor
     var notchWidth: CGFloat
     var height: CGFloat
+    @AppStorage("memoir.language") private var langRaw = AppLanguage.system.rawValue
 
     var body: some View {
         HStack(spacing: 0) {
@@ -163,11 +164,11 @@ struct NetworkStatsView: View {
             if let ms = monitor.pingMs {
                 Text("\(ms) ms")
             } else {
-                Text(monitor.hasPinged ? "Offline" : "…").foregroundColor(.white.opacity(0.6))
+                Text(monitor.hasPinged ? L10n.networkOffline : "…").foregroundColor(.white.opacity(0.6))
             }
         }
         .font(.system(size: 11, weight: .medium).monospacedDigit())
-        .help("Ping ke 1.1.1.1")
+        .help(L10n.pingHelp)
     }
 
     private var speed: some View {
