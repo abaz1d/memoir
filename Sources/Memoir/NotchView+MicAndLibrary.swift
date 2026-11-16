@@ -17,9 +17,10 @@ extension NotchView {
                     Image(systemName: "arrow.counterclockwise").font(.system(size: 11))
                         .rotationEffect(.degrees(Double(model.micScanID) * -360))
                         .animation(.easeInOut(duration: 0.5), value: model.micScanID)
-                        .padding(4).contentShape(Rectangle())
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Reset mikrofon ke default")
                 .help("Kembali ke mic default saja")
             }
 
@@ -114,9 +115,10 @@ extension NotchView {
                               title: \.rawValue)
                 Button { model.openFolder() } label: {
                     Image(systemName: "folder").font(.system(size: 11))
-                        .padding(5).contentShape(Rectangle())
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Buka folder rekaman")
                 .help("Buka folder ~/Movies/Memoir")
             }
 
@@ -170,33 +172,38 @@ extension NotchView {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(file.isAudio ? (playing ? "Berhenti memutar" : "Putar") : "Buka video")
             .help(file.isAudio ? (playing ? "Berhenti" : "Putar") : "Buka video")
 
-            VStack(alignment: .leading, spacing: 3) {
-                MarqueeText(text: file.title, font: .system(size: 12, weight: .medium), color: .white)
-                HStack(spacing: 5) {
-                    Image(systemName: file.isAudio ? "waveform" : "film").font(.system(size: 9))
-                    Text(Self.libraryMeta(file)).font(.system(size: 10))
-                    if file.markerCount > 0 {
-                        Label("\(file.markerCount)", systemImage: "mappin")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(.green)
-                    }
-                }
-                .foregroundColor(.white.opacity(0.5))
-                if playing {
-                    ProgressView(value: model.playProgress)
-                        .progressViewStyle(.linear)
-                        .tint(.accentColor)
-                        .controlSize(.mini)
-                        .transition(.opacity)
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
+            Button {
                 model.detailTab = .putar
                 model.openedRecording = file
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    MarqueeText(text: file.title, font: .system(size: 12, weight: .medium), color: .white)
+                    HStack(spacing: 5) {
+                        Image(systemName: file.isAudio ? "waveform" : "film").font(.system(size: 9))
+                        Text(Self.libraryMeta(file)).font(.system(size: 10))
+                        if file.markerCount > 0 {
+                            Label("\(file.markerCount)", systemImage: "mappin")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundColor(.green)
+                        }
+                    }
+                    .foregroundColor(.white.opacity(0.55))
+                    if playing {
+                        ProgressView(value: model.playProgress)
+                            .progressViewStyle(.linear)
+                            .tint(.accentColor)
+                            .controlSize(.mini)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Buka detail \(file.title)")
             .help("Buka: putar, lompat ke penanda, potong, transkrip")
 
             if confirmDelete == file.url {
@@ -228,9 +235,10 @@ extension NotchView {
                     Button { confirmDelete = file.url } label: {
                         Image(systemName: "trash").font(.system(size: 11))
                             .foregroundColor(.white.opacity(0.7))
-                            .padding(6).contentShape(Rectangle())
+                            .frame(width: 24, height: 24).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Hapus \(file.title)")
                     .help("Hapus (pindahkan ke Trash)")
                 }
                 .transition(.opacity)
@@ -250,11 +258,12 @@ extension NotchView {
         let supported = RecorderModel.isPlayable(file.url)
         return Button { model.transcriptTapped(file) } label: {
             TranscriptBadge(job: job, done: file.hasTranscript)
-                .padding(6).contentShape(Rectangle())
+                .frame(width: 24, height: 24).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!supported)
         .opacity(supported ? 1 : 0.3)
+        .accessibilityLabel(Self.transcriptHelp(job, done: file.hasTranscript, supported: supported))
         .help(Self.transcriptHelp(job, done: file.hasTranscript, supported: supported))
     }
 

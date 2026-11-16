@@ -113,7 +113,7 @@ extension RecorderModel {
     /// Lompat ke detik tertentu lalu putar (klik satu baris transkrip).
     func playDetail(from seconds: Double) {
         seekDetail(to: seconds)
-        detailPlayer?.play()
+        detailPlayer?.playImmediately(atRate: detailRate)
         detailPlaying = detailPlayer != nil
     }
 

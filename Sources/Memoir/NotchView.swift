@@ -24,16 +24,12 @@ struct NotchView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            NotchShape(topRadius: topRadius, bottomRadius: bottomRadius)
-                .fill(Color.black)
-                .frame(width: size.width + topRadius * 2, height: size.height)
-            // Umpan balik penanda momen: tepi notch menyala hijau sebentar.
-            NotchShape(topRadius: topRadius, bottomRadius: bottomRadius)
-                .stroke(Color.green, lineWidth: 2)
-                .frame(width: size.width + topRadius * 2, height: size.height)
-                .opacity(model.markFlash == nil ? 0 : 1)
-                .animation(.easeOut(duration: 0.25), value: model.markFlash)
-                .allowsHitTesting(false)
+            NotchAuraBackground(width: size.width + topRadius * 2,
+                                height: size.height,
+                                topRadius: topRadius,
+                                bottomRadius: bottomRadius,
+                                active: model.expanded,
+                                markFlash: model.markFlash != nil)
 
             if model.expanded {
                 expandedContent
@@ -52,9 +48,18 @@ struct NotchView: View {
                                      height: model.topInset)
                         .frame(width: size.width)
                         .transition(Motion.panelContent)
+                } else {
+                    NetworkStatsView(monitor: model.network, notchWidth: 24, height: model.topInset)
+                        .padding(.horizontal, 12)
+                        .frame(width: size.width)
+                        .transition(Motion.panelContent)
                 }
             } else if model.phase != .idle {
                 collapsedIndicator
+                    .frame(width: size.width, height: size.height)
+                    .transition(Motion.panelContent)
+            } else if !model.hasNotch {
+                idleNonNotchCue
                     .frame(width: size.width, height: size.height)
                     .transition(Motion.panelContent)
             }
@@ -72,70 +77,91 @@ struct NotchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
-        .animation(Motion.spring, value: model.phase)
-        .animation(Motion.spring, value: model.mode)
+        .animation(Motion.spring, value: model.layoutKey)
         .animation(Motion.spring, value: model.pickerTab)
         .animation(Motion.spring, value: model.openedApp)
-        .animation(Motion.spring, value: model.audioOnly)
         .animation(Motion.spring, value: model.showsPreview)
-        .animation(Motion.spring, value: model.showingLibrary)
-        .animation(Motion.spring, value: model.showingSettings)
-        .animation(Motion.spring, value: model.mutedSpeech)
+    }
+
+    private var idleNonNotchCue: some View {
+        HStack(spacing: 5) {
+            Circle().fill(Color.red.opacity(0.85)).frame(width: 6, height: 6)
+            Text("Memoir")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(.white.opacity(0.75))
+        }
+        .accessibilityLabel("Memoir notch panel")
     }
 
     // MARK: - Tertutup (sedang merekam)
 
     private var collapsedIndicator: some View {
-        HStack(spacing: 6) {
-            // PiP kecil di sisi kiri notch.
-            if model.showsPreview {
-                pipImage(iconSize: 9)
-                    .frame(width: 44, height: max(model.collapsedSize.height - 6, 14))
+        HStack(spacing: 0) {
+            HStack(spacing: 6) {
+                if model.showsPreview {
+                    pipImage(iconSize: 9)
+                        .frame(width: 36, height: max(model.collapsedSize.height - 6, 14))
+                }
+                if model.phase == .saving || model.phase == .waiting {
+                    ProgressView().controlSize(.small).scaleEffect(0.6)
+                } else {
+                    if model.isPaused {
+                        Image(systemName: "pause.fill").font(.system(size: 9)).foregroundColor(.orange)
+                    } else {
+                        BlinkingDot(color: .red, size: 8, active: model.blinkIndicator)
+                    }
+                    if model.isMuted && model.activeUsesMic {
+                        Image(systemName: "mic.slash.fill").font(.system(size: 10)).foregroundColor(.orange)
+                            .modifier(Pulse(active: model.mutedSpeech))
+                    }
+                }
+                if !model.showsPreview && model.phase == .recording {
+                    WaveView(meter: model.meter, active: !model.isPaused)
+                        .frame(width: 38, height: 14)
+                }
             }
-            if model.phase == .saving || model.phase == .waiting {
-                ProgressView().controlSize(.small).scaleEffect(0.6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if model.hasNotch {
+                Color.clear.frame(width: model.notchSize.width)
             } else {
-                if model.isPaused {
-                    Image(systemName: "pause.fill").font(.system(size: 9)).foregroundColor(.orange)
-                } else {
-                    BlinkingDot(color: .red, size: 8, active: model.blinkIndicator)
+                Spacer(minLength: 6)
+            }
+
+            HStack(spacing: 5) {
+                if model.showsPreview {
+                    WaveView(meter: model.meter, active: model.phase == .recording && !model.isPaused)
+                        .frame(width: 24, height: 14)
                 }
-                if model.isMuted && model.activeUsesMic {
-                    Image(systemName: "mic.slash.fill").font(.system(size: 10)).foregroundColor(.orange)
-                        .modifier(Pulse(active: model.mutedSpeech))
-                }
+                collapsedStatusLabel
             }
-            // Saat menunggu/menyimpan wave disembunyikan supaya teks status muat.
-            if !model.showsPreview && model.phase == .recording {
-                WaveView(meter: model.meter, active: !model.isPaused)
-                    .frame(width: 44, height: 14)
-            }
-            Spacer(minLength: 0)
-            if model.showsPreview {
-                WaveView(meter: model.meter, active: model.phase == .recording && !model.isPaused)
-                    .frame(width: 30, height: 14)
-            }
-            Group {
-                if let mark = model.markFlash {
-                    Label(mark.timeText, systemImage: "mappin")
-                        .foregroundColor(.green)
-                } else if model.mutedSpeech {
-                    Text("Mic mute")
-                        .foregroundColor(.orange)
-                        .modifier(Pulse(active: true))
-                } else {
-                    Text(model.phase == .saving ? "Menyimpan" : model.phase == .waiting ? "Cek Chrome" : model.elapsedText)
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            }
-            .font(.system(size: 11, weight: .medium).monospacedDigit())
-            .transition(.opacity)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, model.showsPreview ? 8 : 14)
+        .padding(.horizontal, model.hasNotch ? 10 : 12)
         .animation(.easeOut(duration: 0.2), value: model.markFlash)
         .animation(.easeOut(duration: 0.2), value: model.mutedSpeech)
+    }
+
+    private var collapsedStatusLabel: some View {
+        Group {
+            if let mark = model.markFlash {
+                Label(mark.timeText, systemImage: "mappin")
+                    .foregroundColor(.green)
+            } else if model.mutedSpeech {
+                Text("Mic mute")
+                    .foregroundColor(.orange)
+                    .modifier(Pulse(active: true))
+            } else {
+                Text(model.phase == .saving ? "Menyimpan"
+                     : model.phase == .waiting ? "Cek \(model.activeBrowserName)"
+                     : model.elapsedText)
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+        .font(.system(size: 11, weight: .medium).monospacedDigit())
+        .transition(.opacity)
     }
 
     /// Gambar live dari yang sedang direkam; ikon kamera selama gambar pertama belum datang.
@@ -276,10 +302,11 @@ struct NotchView: View {
     // MARK: - Menunggu konfirmasi di browser
 
     private var waitingContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let browser = model.activeBrowserName
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text("Menunggu Anda di Chrome")
+                Text("Menunggu Anda di \(browser)")
                     .font(.system(size: 14, weight: .semibold))
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -290,7 +317,7 @@ struct NotchView: View {
                             Circle().fill(Color.red).frame(width: 12, height: 12)
                             Circle().fill(Color.orange).frame(width: 7, height: 7).offset(x: 3, y: -3)
                         }
-                        Text("Memoir di toolbar Chrome")
+                        Text("Memoir di toolbar \(browser)")
                     }
                 }
                 waitingStep(2) { Text("Tekan Rekam") }
@@ -347,10 +374,14 @@ struct NotchView: View {
         NotchActionButton(fill: model.onlineMic ? Color.accentColor : Color.white.opacity(0.12), compact: true) {
             model.onlineMic.toggle()
         } label: {
-            Image(systemName: model.onlineMic ? "mic.fill" : "mic.slash.fill")
-                .frame(width: 18)
-                .foregroundColor(model.onlineMic ? .white : .white.opacity(0.5))
+            HStack(spacing: 5) {
+                Image(systemName: model.onlineMic ? "mic.fill" : "mic.slash.fill")
+                Text(model.onlineMic ? "Mic ikut" : "Mic mati")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundColor(model.onlineMic ? .white : .white.opacity(0.65))
         }
+        .accessibilityLabel(model.onlineMic ? "Mikrofon ikut direkam" : "Mikrofon mati")
         .help(model.onlineMic ? "Mic ikut direkam — klik untuk mematikan" : "Mic tidak direkam — klik untuk ikut merekam suara Anda")
     }
 
@@ -405,6 +436,7 @@ struct NotchView: View {
             HStack(spacing: 8) {
                 pauseButton
                 if model.activeUsesMic { micButton(compact: true) }
+                pinMarkerButton
                 NotchActionButton(fill: Color.white.opacity(0.18)) {
                     model.stop()
                 } label: {
@@ -415,6 +447,19 @@ struct NotchView: View {
                 }
             }
         }
+    }
+
+    private var pinMarkerButton: some View {
+        NotchActionButton(fill: model.markFlash != nil ? Color.green.opacity(0.75) : Color.green.opacity(0.22),
+                          compact: true) {
+            model.addMarker()
+        } label: {
+            Image(systemName: "mappin.and.ellipse")
+                .frame(width: 18)
+                .foregroundColor(.white)
+        }
+        .accessibilityLabel("Tandai momen")
+        .help("Tandai momen penting (⌘⇧M)")
     }
 
     private var savingContent: some View {
@@ -447,27 +492,41 @@ struct NotchView: View {
                 }
             }
         }
+        .accessibilityLabel(model.isMuted ? "Unmute mikrofon" : "Mute mikrofon")
         .help(model.isMuted ? "Mic mati — klik untuk menyalakan" : "Mic nyala — klik untuk mematikan")
     }
 
     private var footer: some View {
         HStack(spacing: 8) {
             if let message = model.message {
-                MarqueeText(text: message)
+                statusBanner(message)
             } else {
                 Spacer(minLength: 0)
             }
             if model.phase == .idle {
                 let inPanel = model.showingLibrary || model.showingSettings
+                Button { model.isPinned.toggle() } label: {
+                    Image(systemName: model.isPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(model.isPinned ? .accentColor : .white.opacity(0.7))
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(model.isPinned ? Color.accentColor.opacity(0.22) : Color.white.opacity(0.12)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.isPinned ? "Lepas pin panel" : "Tahan panel tetap terbuka")
+                .help(model.isPinned ? "Panel ditahan terbuka — klik untuk melepas" : "Tahan panel tetap terbuka")
+
                 if !inPanel {
                     Button { model.showingSettings = true } label: {
                         Image(systemName: "gearshape")
                             .font(.system(size: 11, weight: .medium))
-                            .padding(5)
+                            .frame(width: 24, height: 24)
                             .background(Circle().fill(Color.white.opacity(0.12)))
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Pengaturan")
                     .help("Pengaturan")
                 }
                 Button {
@@ -488,5 +547,31 @@ struct NotchView: View {
                 .fixedSize()
             }
         }
+    }
+
+    private func statusBanner(_ text: String) -> some View {
+        let lower = text.lowercased()
+        let isWarning = lower.contains("gagal") || lower.contains("berhenti")
+            || lower.contains("belum") || lower.contains("izin")
+            || lower.contains("dipakai") || lower.contains("tidak")
+        let tint: Color = isWarning ? .orange : .green
+        let icon = isWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+        return HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 10))
+                .foregroundColor(tint)
+            MarqueeText(text: text, font: .system(size: 10), color: .white.opacity(0.85))
+            Button { model.message = nil } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundColor(.white.opacity(0.55))
+                    .frame(width: 18, height: 18)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Tutup pesan status")
+        }
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .background(Capsule().fill(tint.opacity(0.14)))
     }
 }

@@ -3,7 +3,7 @@ import SwiftUI
 extension NotchView {
     // MARK: - Pilih sumber (gaya Discord: Aplikasi / Layar Penuh, kartu bergambar)
 
-    private static let gridColumns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+    private static let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
 
     var sourcePicker: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -13,9 +13,10 @@ extension NotchView {
                 Spacer(minLength: 0)
                 Button { model.refreshSources(promptIfNeeded: true) } label: {
                     Image(systemName: "arrow.clockwise").font(.system(size: 11))
-                        .padding(5).contentShape(Rectangle())
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Muat ulang daftar sumber")
                 .help("Muat ulang daftar")
             }
 
@@ -28,7 +29,7 @@ extension NotchView {
                     appsGrid.transition(Motion.slide(from: .leading))
                 }
             }
-            .frame(height: 264)
+            .frame(height: 280)
             .frame(maxWidth: .infinity)
             .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.05)))
             .clipShape(RoundedRectangle(cornerRadius: 9))
@@ -183,9 +184,9 @@ extension NotchView {
                 }
                 ForEach(inWindow) { tab in tabRow(tab, bundleID: key) }
             }
-            Text("Tab dari profil Chrome lain belum muncul? Pasang ekstensi Memoir di profil itu juga.")
-                .font(.system(size: 9))
-                .foregroundColor(.white.opacity(0.35))
+            Text("Tab dari profil browser lain belum muncul? Pasang ekstensi Memoir di profil itu juga.")
+                .font(.system(size: 10))
+                .foregroundColor(.white.opacity(0.55))
                 .padding(.leading, 4).padding(.top, 2)
         }
     }
@@ -254,7 +255,7 @@ extension NotchView {
                     }
                     .animation(.easeOut(duration: 0.25), value: image != nil)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 96)
+                    .frame(height: 100)
                     .clipShape(RoundedRectangle(cornerRadius: 7))
                     .overlay(RoundedRectangle(cornerRadius: 7)
                         .strokeBorder(selected ? Color.green : Color.white.opacity(0.08), lineWidth: selected ? 2 : 1))

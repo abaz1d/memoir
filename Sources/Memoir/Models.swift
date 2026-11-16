@@ -139,21 +139,22 @@ struct AppItem: Identifiable {
 enum Browsers {
     private struct ChromiumEntry {
         let prefix: String
+        let shortName: String
         let appSupportDirs: [String]
     }
 
     /// Browser berbasis Chromium yang bisa memakai ekstensi Memoir, beserta folder datanya di
     /// `~/Library/Application Support`.
     private static let chromiumEntries: [ChromiumEntry] = [
-        ChromiumEntry(prefix: "com.google.Chrome", appSupportDirs: [
+        ChromiumEntry(prefix: "com.google.Chrome", shortName: "Chrome", appSupportDirs: [
             "Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary",
         ]),
-        ChromiumEntry(prefix: "com.microsoft.edgemac", appSupportDirs: ["Microsoft Edge"]),
-        ChromiumEntry(prefix: "com.brave.Browser", appSupportDirs: ["BraveSoftware/Brave-Browser"]),
-        ChromiumEntry(prefix: "company.thebrowser.Browser", appSupportDirs: ["Arc/User Data"]),
-        ChromiumEntry(prefix: "org.chromium.Chromium", appSupportDirs: ["Chromium"]),
-        ChromiumEntry(prefix: "com.vivaldi.Vivaldi", appSupportDirs: ["Vivaldi"]),
-        ChromiumEntry(prefix: "com.operasoftware.Opera", appSupportDirs: []),
+        ChromiumEntry(prefix: "com.microsoft.edgemac", shortName: "Edge", appSupportDirs: ["Microsoft Edge"]),
+        ChromiumEntry(prefix: "com.brave.Browser", shortName: "Brave", appSupportDirs: ["BraveSoftware/Brave-Browser"]),
+        ChromiumEntry(prefix: "company.thebrowser.Browser", shortName: "Arc", appSupportDirs: ["Arc/User Data"]),
+        ChromiumEntry(prefix: "org.chromium.Chromium", shortName: "Chromium", appSupportDirs: ["Chromium"]),
+        ChromiumEntry(prefix: "com.vivaldi.Vivaldi", shortName: "Vivaldi", appSupportDirs: ["Vivaldi"]),
+        ChromiumEntry(prefix: "com.operasoftware.Opera", shortName: "Opera", appSupportDirs: []),
     ]
 
     /// Browser non-Chromium yang tetap diprioritaskan di daftar aplikasi.
@@ -173,6 +174,10 @@ enum Browsers {
 
     static func isChromium(_ bundleID: String) -> Bool {
         chromiumEntries.contains { bundleID.hasPrefix($0.prefix) }
+    }
+
+    static func displayName(for bundleID: String) -> String {
+        chromiumEntries.first { bundleID.hasPrefix($0.prefix) }?.shortName ?? "Browser"
     }
 }
 

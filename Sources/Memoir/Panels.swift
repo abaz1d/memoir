@@ -12,15 +12,27 @@ struct BlinkingDot: View {
     var active = true
 
     @State private var dim = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Circle()
             .fill(color)
             .frame(width: size, height: size)
-            .opacity(active && dim ? 0.25 : 1)
-            .animation(active ? .easeInOut(duration: 0.7).repeatForever(autoreverses: true) : .easeOut(duration: 0.2),
-                       value: dim)
-            .onAppear { dim = true }
+            .opacity(active && !reduceMotion && dim ? 0.25 : 1)
+            .onAppear { syncAnimation() }
+            .onChange(of: active) { _, _ in syncAnimation() }
+            .onChange(of: reduceMotion) { _, _ in syncAnimation() }
+    }
+
+    private func syncAnimation() {
+        if active && !reduceMotion {
+            dim = false
+            withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) {
+                dim = true
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) { dim = false }
+        }
     }
 }
 
@@ -156,6 +168,7 @@ struct PlayerSurface: NSViewRepresentable {
 struct RecordingDetailView: View {
     @ObservedObject var model: RecorderModel
     let file: RecordingFile
+    @State private var transcriptQuery = ""
 
     private var playable: Bool { RecorderModel.isPlayable(file.url) }
 
@@ -183,9 +196,10 @@ struct RecordingDetailView: View {
                     .frame(maxWidth: playable ? 150 : 240)
                 Button { model.reveal(file) } label: {
                     Image(systemName: "folder").font(.system(size: 11))
-                        .padding(5).contentShape(Rectangle())
+                        .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Tampilkan di Finder")
                 .help("Tampilkan di Finder")
             }
 
@@ -247,7 +261,37 @@ struct RecordingDetailView: View {
                 if let job {
                     transcriptStatus(job)
                 } else if let transcript, !transcript.segments.isEmpty {
-                    transcriptList(transcript.segments)
+                    let q = transcriptQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let filtered = q.isEmpty ? transcript.segments
+                        : transcript.segments.filter { $0.text.localizedCaseInsensitiveContains(q) }
+                    VStack(spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass").font(.system(size: 10)).foregroundColor(.white.opacity(0.5))
+                            TextField("Cari kata di transkrip", text: $transcriptQuery)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 11))
+                            if !transcriptQuery.isEmpty {
+                                Button { transcriptQuery = "" } label: {
+                                    Image(systemName: "xmark.circle.fill").font(.system(size: 10))
+                                        .foregroundColor(.white.opacity(0.5))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Hapus pencarian transkrip")
+                            }
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.06)))
+                        .padding(.horizontal, 4).padding(.top, 4)
+
+                        if filtered.isEmpty {
+                            Text("Tidak ada segmen yang cocok.")
+                                .font(.system(size: 11))
+                                .foregroundColor(.white.opacity(0.55))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            transcriptList(filtered)
+                        }
+                    }
                 } else {
                     transcriptPrompt(empty: transcript != nil)
                 }
@@ -394,41 +438,78 @@ struct RecordingDetailView: View {
                     .font(.system(size: 34))
                     .foregroundColor(.white.opacity(model.detailPlaying ? 0.85 : 0.4))
             }
+            // Lapisan klik transparan supaya AVPlayerView tidak menelan klik play/pause.
+            Color.white.opacity(0.001)
+                .contentShape(RoundedRectangle(cornerRadius: 9))
+                .onTapGesture { model.toggleDetailPlay() }
         }
         .frame(height: file.isAudio ? 70 : 200)
-        .onTapGesture { model.toggleDetailPlay() }
+        .accessibilityLabel(model.detailPlaying ? "Jeda pemutaran" : "Putar rekaman")
     }
 
     private var transport: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 10) {
-                Button { model.toggleDetailPlay() } label: {
-                    Image(systemName: model.detailPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 12))
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(Color.white.opacity(0.14)))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
+        HStack(alignment: .top, spacing: 8) {
+            Button { model.toggleDetailPlay() } label: {
+                Image(systemName: model.detailPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 12))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color.white.opacity(0.14)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(model.detailPlaying ? "Jeda" : "Putar")
+
+            VStack(spacing: 3) {
                 Slider(value: Binding(get: { model.detailTime },
                                       set: { model.seekDetail(to: $0) }),
                        in: 0...max(model.detailDuration, 0.1))
                     .controlSize(.small)
+                // Titik-titik penanda sejajar persis di lebar track Slider.
+                GeometryReader { geo in
+                    if model.detailDuration > 0 {
+                        let inset: CGFloat = 6
+                        let trackW = max(geo.size.width - inset * 2, 1)
+                        ForEach(model.detailMarkers) { marker in
+                            let ratio = min(max(marker.time / model.detailDuration, 0), 1)
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 5, height: 5)
+                                .offset(x: inset + trackW * CGFloat(ratio) - 2.5)
+                        }
+                    }
+                }
+                .frame(height: 5)
+            }
+
+            HStack(spacing: 5) {
                 Text("\(Marker.format(model.detailTime)) / \(Marker.format(model.detailDuration))")
                     .font(.system(size: 10).monospacedDigit())
-                    .foregroundColor(.white.opacity(0.6))
+                    .foregroundColor(.white.opacity(0.65))
                     .fixedSize()
-            }
-            // Titik-titik penanda di bawah garis waktu, seperti chapter.
-            GeometryReader { geo in
-                ForEach(model.detailMarkers) { marker in
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 5, height: 5)
-                        .offset(x: 40 + (geo.size.width - 40 - 90) * CGFloat(marker.time / max(model.detailDuration, 0.1)) - 2.5)
+                Button { model.cycleDetailRate() } label: {
+                    Text(model.detailRate == 1.0 ? "1x" : model.detailRate == 1.5 ? "1.5x" : "2x")
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                        .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Kecepatan putar \(model.detailRate) kali")
+                .help("Ubah kecepatan putar (1x / 1.5x / 2x)")
+
+                Button { model.toggleDetailMute() } label: {
+                    Image(systemName: model.detailMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(model.detailMuted ? .orange : .white.opacity(0.75))
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.white.opacity(0.1)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.detailMuted ? "Bunyikan suara" : "Bisukan suara")
+                .help(model.detailMuted ? "Bisukan aktif — klik untuk menyalakan suara" : "Matikan suara pemutar")
             }
-            .frame(height: 5)
+            .padding(.top, 3)
         }
     }
 
@@ -511,9 +592,10 @@ struct RecordingDetailView: View {
                 .frame(width: 40, alignment: .trailing)
             Button { value.wrappedValue = min(max(model.detailTime, range.lowerBound), range.upperBound) } label: {
                 Image(systemName: "scope").font(.system(size: 10))
-                    .padding(4).contentShape(Rectangle())
+                    .frame(width: 24, height: 24).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Pakai posisi saat ini")
             .help("Pakai posisi saat ini")
         }
     }

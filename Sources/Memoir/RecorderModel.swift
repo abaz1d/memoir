@@ -98,7 +98,11 @@ final class RecorderModel: ObservableObject {
     @Published var detailTime: Double = 0
     @Published var detailDuration: Double = 0
     @Published var detailPlaying = false
+    @Published var detailRate: Float = 1.0
+    @Published var detailMuted = false
     @Published var detailMarkers: [Marker] = []
+    /// Tahan panel tetap terbuka meskipun kursor keluar (saat pin aktif).
+    @Published var isPinned = false
     @Published var trimming = false
     @Published var trimStart: Double = 0
     @Published var trimEnd: Double = 0
@@ -281,7 +285,17 @@ final class RecorderModel: ObservableObject {
 
     // MARK: - Ukuran notch
 
-    var topInset: CGFloat { hasNotch ? notchSize.height : 8 }
+    var topInset: CGFloat { hasNotch ? notchSize.height : 24 }
+
+    /// Nama browser aktif untuk pesan panduan ekstensi.
+    var activeBrowserName: String {
+        guard let id = tabSession?.bundleID else { return "Chrome" }
+        if let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first,
+           let name = app.localizedName, !name.isEmpty {
+            return name
+        }
+        return Browsers.displayName(for: id)
+    }
 
     /// Sedang merekam video di Online -> tampilkan PiP.
     var showsPreview: Bool {
@@ -295,11 +309,11 @@ final class RecorderModel: ObservableObject {
 
     var collapsedSize: CGSize {
         if hasNotch {
-            let wings: CGFloat = phase == .idle ? 0 : (showsPreview ? 200 : 150)
+            let wings: CGFloat = phase == .idle ? 0 : (showsPreview ? 220 : 184)
             return CGSize(width: notchSize.width + wings, height: notchSize.height)
         }
-        if phase == .idle { return CGSize(width: 140, height: 7) }
-        return CGSize(width: showsPreview ? 230 : 180, height: 24)
+        if phase == .idle { return CGSize(width: 112, height: 18) }
+        return CGSize(width: showsPreview ? 240 : 196, height: 24)
     }
 
     var layoutKey: NotchLayoutKey {
@@ -326,9 +340,9 @@ final class RecorderModel: ObservableObject {
 
     var expandedSize: CGSize {
         if let measured = measuredHeights[layoutKey] {
-            return CGSize(width: 420, height: measured)
+            return CGSize(width: 546, height: measured)
         }
-        return CGSize(width: 420, height: fallbackExpandedHeight)
+        return CGSize(width: 546, height: fallbackExpandedHeight)
     }
 
     private var fallbackExpandedHeight: CGFloat {
@@ -338,7 +352,7 @@ final class RecorderModel: ObservableObject {
             body = 556
         case .idle:
             switch mode {
-            case .tab: body = 556
+            case .tab: body = 572
             case .voiceMemo: body = 258 + micListHeight + (selectedMicIDs.count > 1 ? 30 : 0)
             }
         case .waiting: body = 196

@@ -126,20 +126,33 @@ struct CheckboxMark: View {
 struct Pulse: ViewModifier {
     var active: Bool
     @State private var dim = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
-            .opacity(active && dim ? 0.35 : 1)
-            .animation(active ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : .default, value: dim)
-            .onAppear { dim = true }
+            .opacity(active && !reduceMotion && dim ? 0.35 : 1)
+            .onAppear { syncAnimation() }
+            .onChange(of: active) { _, _ in syncAnimation() }
+            .onChange(of: reduceMotion) { _, _ in syncAnimation() }
+    }
+
+    private func syncAnimation() {
+        if active && !reduceMotion {
+            dim = false
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+                dim = true
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.15)) { dim = false }
+        }
     }
 }
 
-/// Satu sumber untuk semua animasi notch, supaya geraknya seragam.
+/// Satu sumber untuk semua animasi notch, supaya geraknya fluid & memantul seragam.
 enum Motion {
-    static let spring = Animation.spring(response: 0.38, dampingFraction: 0.86)
+    static let spring = Animation.spring(response: 0.34, dampingFraction: 0.76)
 
-    /// Isi panel: muncul sesudah notch mulai melebar, hilang cepat saat menutup.
+    /// Isi panel: muncul halus mengikuti container, hilang cepat tanpa delay terpisah agar sublayer SwiftUI tidak pernah tertinggal di opacity 0.
     static let panelContent = AnyTransition.asymmetric(
         insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)),
         removal: .opacity)
@@ -149,5 +162,114 @@ enum Motion {
     static func slide(from edge: Edge) -> AnyTransition {
         .asymmetric(insertion: .move(edge: edge).combined(with: .opacity),
                     removal: .move(edge: edge).combined(with: .opacity))
+    }
+}
+
+/// Latar belakang notch pure hitam (#000) dengan shadow luar gradient 4-warna khas Gemini yang dinamis ala Siri.
+struct NotchAuraBackground: View {
+    var width: CGFloat
+    var height: CGFloat
+    var topRadius: CGFloat
+    var bottomRadius: CGFloat
+    var active: Bool
+    var markFlash: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let geminiBlue = Color(red: 0x42 / 255.0, green: 0x85 / 255.0, blue: 0xF4 / 255.0)
+    private static let geminiViolet = Color(red: 0x9B / 255.0, green: 0x72 / 255.0, blue: 0xCB / 255.0)
+    private static let geminiRed = Color(red: 0xEA / 255.0, green: 0x43 / 255.0, blue: 0x35 / 255.0)
+    private static let geminiYellow = Color(red: 0xFB / 255.0, green: 0xBC / 255.0, blue: 0x04 / 255.0)
+    private static let geminiGreen = Color(red: 0x34 / 255.0, green: 0xA8 / 255.0, blue: 0x53 / 255.0)
+    private static let geminiCyan = Color(red: 0x24 / 255.0, green: 0xC1 / 255.0, blue: 0xE0 / 255.0)
+
+    private static let outerGradient = Gradient(stops: [
+        .init(color: geminiBlue, location: 0.00),
+        .init(color: geminiViolet, location: 0.133),
+        .init(color: geminiRed, location: 0.283),
+        .init(color: geminiYellow, location: 0.461),
+        .init(color: geminiGreen, location: 0.644),
+        .init(color: geminiCyan, location: 0.822),
+        .init(color: geminiBlue, location: 1.00)
+    ])
+
+    private static let innerGradient = Gradient(stops: [
+        .init(color: geminiBlue, location: 0.00),
+        .init(color: geminiCyan, location: 0.172),
+        .init(color: geminiGreen, location: 0.356),
+        .init(color: geminiYellow, location: 0.544),
+        .init(color: geminiRed, location: 0.722),
+        .init(color: geminiViolet, location: 0.867),
+        .init(color: geminiBlue, location: 1.00)
+    ])
+
+    var body: some View {
+        let shape = NotchShape(topRadius: topRadius, bottomRadius: bottomRadius)
+        let glowW = max(width * 0.25, 1)
+        let glowH = max(height * 0.25, 1)
+        let smallShape = NotchShape(topRadius: topRadius * 0.25, bottomRadius: bottomRadius * 0.25)
+
+        ZStack(alignment: .top) {
+            // Aura tetap di dalam TimelineView; container hitam di luarnya supaya spring 60/120Hz tidak tercekik interval TimelineView.
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active || reduceMotion)) { ctx in
+                // Normalisasi fase ke [0, 2π) agar shader Metal tidak kehilangan presisi Float32.
+                let now = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
+                let spinOuter = Self.cycleAngle(now, period: 6.5)
+                let spinInner = 2.0 * .pi - Self.cycleAngle(now, period: 8.5)
+
+                // Denyut intensitas dinamis (dua gelombang tak sefasa) agar pendarnya naik-turun lembut seperti versi HTML.
+                let waveOuter = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 3.8)))
+                let waveInner = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 6.2) + 1.4))
+                let outerOpacity = 0.54 + 0.24 * waveOuter
+                let innerOpacity = 0.44 + 0.24 * waveInner
+
+                // Render aura di resolusi 0.25x dalam buffer Metal tersendiri lalu upscale 4x (blur tetap halus, ~1000x lebih ringan di GPU).
+                ZStack {
+                    smallShape
+                        .fill(AngularGradient(gradient: Self.outerGradient,
+                                              center: UnitPoint(x: 0.5, y: 0.48),
+                                              angle: .radians(spinOuter)))
+                        .scaleEffect(x: 1.032 + 0.014 * waveOuter,
+                                     y: 1.024 + 0.010 * waveOuter,
+                                     anchor: .top)
+                        .blur(radius: 5.5)
+                        .opacity(active ? outerOpacity : 0)
+
+                    smallShape
+                        .fill(AngularGradient(gradient: Self.innerGradient,
+                                              center: UnitPoint(x: 0.5, y: 0.48),
+                                              angle: .radians(spinInner)))
+                        .scaleEffect(x: 1.011 + 0.008 * waveInner,
+                                     y: 1.011 + 0.008 * waveInner,
+                                     anchor: .top)
+                        .blur(radius: 2.25)
+                        .opacity(active ? innerOpacity : 0)
+                }
+                .frame(width: glowW, height: glowH)
+                .padding(18)
+                .drawingGroup()
+                .scaleEffect(4.0, anchor: .top)
+                .offset(y: -72)
+                .frame(width: width, height: height, alignment: .top)
+            }
+            .animation(.easeOut(duration: active ? 0.30 : 0.16).delay(active ? 0.07 : 0), value: active)
+
+            // Dalam notch: pure hitam #000 polos tanpa warna, animasi penuh mengikuti Motion.spring layar.
+            shape
+                .fill(Color.black)
+                .frame(width: width, height: height)
+
+            // Umpan balik penanda momen: tepi notch menyala hijau sebentar.
+            shape
+                .stroke(Color.green, lineWidth: 2)
+                .frame(width: width, height: height)
+                .opacity(markFlash ? 1 : 0)
+                .animation(.easeOut(duration: 0.25), value: markFlash)
+        }
+        .frame(width: width, height: height, alignment: .top)
+        .allowsHitTesting(false)
+    }
+
+    private static func cycleAngle(_ time: TimeInterval, period: TimeInterval) -> Double {
+        (time.truncatingRemainder(dividingBy: period) / period) * 2.0 * .pi
     }
 }

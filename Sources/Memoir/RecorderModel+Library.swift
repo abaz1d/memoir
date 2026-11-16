@@ -112,6 +112,7 @@ extension RecorderModel {
         detailTime = 0
         detailDuration = 0
         detailPlaying = false
+        detailMuted = false
         trimming = false
         detailMarkers = []
         detailTranscript = nil
@@ -126,6 +127,7 @@ extension RecorderModel {
         guard Self.isPlayable(file.url) else { return }
 
         let player = AVPlayer(url: file.url)
+        player.isMuted = detailMuted
         detailPlayer = player
         detailObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) {
             [weak self] time in
@@ -150,9 +152,21 @@ extension RecorderModel {
             player.pause()
         } else {
             if detailDuration > 0, detailTime >= detailDuration - 0.1 { seekDetail(to: 0) }
-            player.play()
+            player.playImmediately(atRate: detailRate)
         }
         detailPlaying = player.rate != 0
+    }
+
+    func cycleDetailRate() {
+        let rates: [Float] = [1.0, 1.5, 2.0]
+        let nextIndex = (rates.firstIndex(of: detailRate).map { ($0 + 1) % rates.count }) ?? 0
+        detailRate = rates[nextIndex]
+        if detailPlaying { detailPlayer?.rate = detailRate }
+    }
+
+    func toggleDetailMute() {
+        detailMuted.toggle()
+        detailPlayer?.isMuted = detailMuted
     }
 
     func seekDetail(to seconds: Double) {
@@ -165,7 +179,7 @@ extension RecorderModel {
     /// Lompat ke penanda lalu putar.
     func jump(to marker: Marker) {
         seekDetail(to: marker.time)
-        detailPlayer?.play()
+        detailPlayer?.playImmediately(atRate: detailRate)
         detailPlaying = true
     }
 

@@ -26,6 +26,7 @@ function tabCard(tab, tag) {
   if (/^https?:/.test(tab.favIconUrl || '')) {
     const img = el('img');
     img.src = tab.favIconUrl;
+    img.alt = '';
     img.onerror = () => img.replaceWith(el('span', 'globe'));
     card.append(img);
   } else {
@@ -52,6 +53,7 @@ function view({ status, title, note, body = [], actions = [] }) {
   const brand = el('div', 'brand');
   const logo = el('img');
   logo.src = 'icons/icon32.png';
+  logo.alt = '';
   brand.append(logo, document.createTextNode('Memoir'));
   top.append(brand, status);
   wrap.append(top);
@@ -83,7 +85,7 @@ async function render() {
   const st = await ask('popupState');
 
   if (st?.active) {
-    const timerPill = pill('rec', 'Merekam 00:00');
+    const timerPill = pill('rec timer', 'Merekam 00:00');
     const tick = () => {
       const s = Math.max(0, Math.floor((Date.now() - st.active.startedAt) / 1000));
       const mm = String(Math.floor(s / 60)).padStart(2, '0');

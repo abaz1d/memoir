@@ -17,10 +17,11 @@ struct WaveView: View {
     }
 
     @State private var motion = WaveMotion()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        // 60 fps sudah mulus; tidak perlu mengikuti 120 Hz layar ProMotion.
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { ctx in
+        // 60 fps hanya saat aktif; saat jeda cukup pelan agar level turun mulus tanpa boros GPU.
+        TimelineView(.animation(minimumInterval: active ? 1.0 / 60.0 : 1.0 / 10.0, paused: reduceMotion)) { ctx in
             Canvas { gc, size in
                 let m = motion
                 let dt = min(max(ctx.date.timeIntervalSince(m.last ?? ctx.date), 0), 0.1)

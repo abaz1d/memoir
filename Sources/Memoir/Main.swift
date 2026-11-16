@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.button?.image = NSImage(systemSymbolName: "record.circle", accessibilityDescription: "Memoir")
         }
         let menu = NSMenu()
+        menu.addItem(withTitle: "Buka / Tutup Panel", action: #selector(togglePanel), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Buka Folder Rekaman", action: #selector(openFolder), keyEquivalent: "o").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Keluar dari Memoir", action: #selector(quit), keyEquivalent: "q").target = self
@@ -51,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = item
     }
 
+    @objc private func togglePanel() { notch?.toggleExpanded() }
     @objc private func openFolder() { model.openFolder() }
     @objc private func quit() { NSApp.terminate(nil) }
 }

@@ -27,7 +27,7 @@ final class NotchController {
     private var mouseMonitors: [Any] = []
     private var lastTick = Date.distantPast
     private var lastInside = Date.distantPast
-    private let panelSize = CGSize(width: 480, height: 720)
+    private let panelSize = CGSize(width: 760, height: 800)
     private let flash = ScreenFlash()
     private var flashSub: AnyCancellable?
 
@@ -141,17 +141,35 @@ final class NotchController {
         if rect.contains(NSEvent.mouseLocation) {
             lastInside = Date()
             if !model.expanded { setExpanded(true) }
-        } else if model.expanded, Date().timeIntervalSince(lastInside) > 0.4 {
+        } else if model.expanded,
+                  !shouldKeepOpen,
+                  Date().timeIntervalSince(lastInside) > 0.4 {
             setExpanded(false)
         }
+    }
+
+    private var shouldKeepOpen: Bool {
+        if model.isPinned { return true }
+        if NSEvent.pressedMouseButtons != 0 { return true }
+        if panel.firstResponder is NSTextView { return true }
+        if model.showingLibrary && model.detailPlaying { return true }
+        return false
+    }
+
+    func toggleExpanded() {
+        let next = !model.expanded
+        if next { lastInside = Date() } else { model.isPinned = false }
+        setExpanded(next)
     }
 
     private func setExpanded(_ value: Bool) {
         // Saat tertutup, klik diteruskan ke aplikasi di bawahnya.
         panel.ignoresMouseEvents = !value
         setFastTimer(value)
-        if value, model.phase == .idle, model.mode == .tab { model.refreshSources() }
-        if value, model.phase == .idle, model.mode == .voiceMemo { model.refreshMics() }
+        if value, model.phase == .idle, !model.showingLibrary, !model.showingSettings {
+            if model.mode == .tab { model.refreshSources() }
+            if model.mode == .voiceMemo { model.refreshMics() }
+        }
         withAnimation(Motion.spring) {
             model.expanded = value
         }

@@ -171,7 +171,7 @@ struct NetworkStatsView: View {
     }
 
     private var speed: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 10) {
             SpeedRow(symbol: "arrow.down", tint: .green, bytesPerSecond: monitor.downBps)
             SpeedRow(symbol: "arrow.up", tint: Color(red: 0.35, green: 0.62, blue: 1.0), bytesPerSecond: monitor.upBps)
         }
@@ -205,8 +205,8 @@ private struct SpeedRow: View {
                     .foregroundColor(.white.opacity(active ? 1 : 0.6))
                     .frame(minWidth: 26, alignment: .trailing)
                 Text(parts.unit)
-                    .font(.system(size: 8.5, weight: .medium))
-                    .foregroundColor(.white.opacity(0.45))
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(.white.opacity(0.60))
             }
         }
         .animation(.easeOut(duration: 0.2), value: active)
