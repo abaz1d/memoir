@@ -172,15 +172,14 @@ struct NetworkStatsView: View {
     }
 
     private var speed: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             SpeedRow(symbol: "arrow.down", tint: .green, bytesPerSecond: monitor.downBps)
             SpeedRow(symbol: "arrow.up", tint: Color(red: 0.35, green: 0.62, blue: 1.0), bytesPerSecond: monitor.upBps)
         }
     }
 }
 
-/// Satu baris kecepatan: lencana ikon bertinta + angka tebal + satuan redup.
-/// Lebar angka tetap (monospaced) supaya tidak bergeser-geser saat nilai berubah.
+/// Satu baris kecepatan: panah + angka rapat (3 pt) + satuan redup agar pasangan ↓ dan ↑ mudah dibaca.
 private struct SpeedRow: View {
     var symbol: String
     var tint: Color
@@ -194,20 +193,18 @@ private struct SpeedRow: View {
     private var active: Bool { bytesPerSecond >= 1_000 }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 3) {
             Image(systemName: symbol)
                 .font(.system(size: 9, weight: .bold))
                 .foregroundColor(tint.opacity(active ? 1 : 0.5))
-                .frame(width: 9)
 
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(parts.value)
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
                     .foregroundColor(.white.opacity(active ? 1 : 0.6))
-                    .frame(minWidth: 26, alignment: .trailing)
                 Text(parts.unit)
                     .font(.system(size: 9.5, weight: .medium))
-                    .foregroundColor(.white.opacity(0.60))
+                    .foregroundColor(.white.opacity(0.55))
             }
         }
         .animation(.easeOut(duration: 0.2), value: active)
