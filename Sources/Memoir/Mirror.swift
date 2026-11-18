@@ -2,8 +2,9 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
-/// Kamera depan untuk fitur Cermin. Tiap kali Cermin dibuka, dibuat `AVCaptureSession` baru dengan
-/// token generasi agar penutupan panel lama tidak mematikan sesi baru dan preview tidak pernah hitam.
+/// Kamera depan untuk fitur Cermin. Sesi dikonfigurasi sekali dan dijaga token generasi agar
+/// penutupan panel lama tidak menghentikan pembukaan baru, serta layer preview selalu terpasang
+/// sebelum `startRunning()` dipanggil.
 final class MirrorCamera: @unchecked Sendable {
     static let shared = MirrorCamera()
 
@@ -14,7 +15,7 @@ final class MirrorCamera: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "memoir.mirror.camera")
     private let lock = NSLock()
-    private var session: AVCaptureSession?
+    private let session = AVCaptureSession()
     private var currentToken: Int = 0
 
     /// Pesan token sesi baru untuk pembukaan panel Cermin saat ini.
@@ -24,42 +25,43 @@ final class MirrorCamera: @unchecked Sendable {
         return currentToken
     }
 
-    /// Menyalakan kamera dengan `AVCaptureSession` baru; memanggil `ready(box)` di main queue.
-    func start(token: Int, ready: @escaping @Sendable (SessionBox?) -> Void) {
+    /// Siapkan input kamera untuk `token` tanpa memanggil `startRunning()` dulu, agar
+    /// `AVCaptureVideoPreviewLayer` terpasang lebih dulu sebelum aliran video dimulai.
+    func prepare(token: Int, ready: @escaping @Sendable (SessionBox?) -> Void) {
         queue.async { [self] in
-            tearDownSession()
+            guard isTokenCurrent(token) else { return }
+            if session.isRunning { session.stopRunning() }
             guard isTokenCurrent(token) else { return }
 
-            let next = AVCaptureSession()
-            next.beginConfiguration()
-            next.sessionPreset = next.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .medium
-            var hasInput = false
-            if let device = Self.frontCamera(),
-               let input = try? AVCaptureDeviceInput(device: device),
-               next.canAddInput(input) {
-                next.addInput(input)
-                hasInput = true
+            let hasConnectedInput = session.inputs.contains {
+                ($0 as? AVCaptureDeviceInput)?.device.isConnected == true
             }
-            next.commitConfiguration()
-
-            guard hasInput, isTokenCurrent(token) else {
-                next.inputs.forEach { next.removeInput($0) }
-                DispatchQueue.main.async {
-                    if self.isTokenCurrent(token) { ready(nil) }
+            if !hasConnectedInput {
+                session.beginConfiguration()
+                session.inputs.forEach { session.removeInput($0) }
+                session.sessionPreset = session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .medium
+                if let device = Self.frontCamera(),
+                   let input = try? AVCaptureDeviceInput(device: device),
+                   session.canAddInput(input) {
+                    session.addInput(input)
                 }
-                return
+                session.commitConfiguration()
             }
 
-            next.startRunning()
-            guard isTokenCurrent(token) else {
-                next.stopRunning()
-                next.inputs.forEach { next.removeInput($0) }
-                return
-            }
-            self.session = next
-            let box = SessionBox(next)
+            let box = session.inputs.isEmpty ? nil : SessionBox(session)
             DispatchQueue.main.async {
                 if self.isTokenCurrent(token) { ready(box) }
+            }
+        }
+    }
+
+    /// Mulai menjalankan kamera setelah `AVCaptureVideoPreviewLayer` sudah terpasang.
+    func beginRunning(token: Int) {
+        queue.async { [self] in
+            guard isTokenCurrent(token), !session.inputs.isEmpty else { return }
+            if !session.isRunning { session.startRunning() }
+            if !isTokenCurrent(token), session.isRunning {
+                session.stopRunning()
             }
         }
     }
@@ -71,7 +73,7 @@ final class MirrorCamera: @unchecked Sendable {
         currentToken += 1
         lock.unlock()
         queue.async { [self] in
-            tearDownSession()
+            if session.isRunning { session.stopRunning() }
         }
     }
 
@@ -81,20 +83,13 @@ final class MirrorCamera: @unchecked Sendable {
         currentToken += 1
         lock.unlock()
         queue.async { [self] in
-            tearDownSession()
+            if session.isRunning { session.stopRunning() }
         }
     }
 
     private func isTokenCurrent(_ token: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return currentToken == token
-    }
-
-    private func tearDownSession() {
-        guard let existing = session else { return }
-        session = nil
-        if existing.isRunning { existing.stopRunning() }
-        existing.inputs.forEach { existing.removeInput($0) }
     }
 
     /// Kamera bawaan (FaceTime HD) dulu, lalu kamera lain yang tersedia.
@@ -114,7 +109,7 @@ private final class MirrorPreviewNSView: NSView {
         super.init(frame: .zero)
         // Assign layer sebelum wantsLayer = true sesuai kontrak layer-hosting NSView AppKit.
         let root = CALayer()
-        root.backgroundColor = NSColor.black.cgColor
+        root.backgroundColor = NSColor.clear.cgColor
         self.layer = root
         self.wantsLayer = true
         preview.videoGravity = .resizeAspectFill
@@ -145,7 +140,9 @@ private final class MirrorPreviewNSView: NSView {
     }
 
     private func applyMirroring() {
-        guard let connection = preview.connection, connection.isVideoMirroringSupported else { return }
+        guard let connection = preview.connection else { return }
+        if !connection.isEnabled { connection.isEnabled = true }
+        guard connection.isVideoMirroringSupported else { return }
         if connection.automaticallyAdjustsVideoMirroring { connection.automaticallyAdjustsVideoMirroring = false }
         if !connection.isVideoMirrored { connection.isVideoMirrored = true }
     }
@@ -153,7 +150,12 @@ private final class MirrorPreviewNSView: NSView {
 
 private struct MirrorPreview: NSViewRepresentable {
     let session: AVCaptureSession
-    func makeNSView(context: Context) -> NSView { MirrorPreviewNSView(session: session) }
+    let onAttach: () -> Void
+    func makeNSView(context: Context) -> NSView {
+        let view = MirrorPreviewNSView(session: session)
+        onAttach()
+        return view
+    }
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
@@ -177,10 +179,12 @@ struct MirrorPanel: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05))
                 if status == .authorized, let box = sessionBox {
-                    MirrorPreview(session: box.session)
-                        .id(sessionToken)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .transition(.opacity)
+                    MirrorPreview(session: box.session) {
+                        MirrorCamera.shared.beginRunning(token: sessionToken)
+                    }
+                    .id(sessionToken)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .transition(.opacity)
                 } else if status == .authorized {
                     if noCamera {
                         message(L10n.mirrorNoCamera)
@@ -207,6 +211,9 @@ struct MirrorPanel: View {
             .animation(.easeOut(duration: 0.25), value: sessionBox != nil)
         }
         .onAppear { startIfAllowed() }
+        .onChange(of: model.showingMirror) { _, showing in
+            if !showing { sessionBox = nil }
+        }
         .onDisappear {
             sessionBox = nil
             MirrorCamera.shared.stop(token: sessionToken)
@@ -220,7 +227,7 @@ struct MirrorPanel: View {
         sessionToken = token
         sessionBox = nil
         noCamera = false
-        MirrorCamera.shared.start(token: token) { box in
+        MirrorCamera.shared.prepare(token: token) { box in
             Task { @MainActor in
                 guard sessionToken == token else { return }
                 noCamera = (box == nil)

@@ -307,7 +307,9 @@ struct NotchView: View {
                     } else if model.showingLibrary {
                         libraryContent.transition(.opacity)
                     } else if model.showingMirror {
-                        MirrorPanel(model: model).transition(.opacity)
+                        MirrorPanel(model: model)
+                            .id(model.mirrorOpenID)
+                            .transition(.opacity)
                     } else {
                         idleContent.transition(.opacity)
                     }

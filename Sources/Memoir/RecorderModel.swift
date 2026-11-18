@@ -81,12 +81,18 @@ final class RecorderModel: ObservableObject {
     /// Cermin: pratinjau kamera depan. Kamera hanya menyala selama panel ini tampil.
     @Published var showingMirror = false {
         didSet {
-            if showingMirror { showingLibrary = false; showingSettings = false }
-            else { MirrorCamera.shared.stopNow() }
+            if showingMirror {
+                mirrorOpenID &+= 1
+                showingLibrary = false
+                showingSettings = false
+            } else {
+                MirrorCamera.shared.stopNow()
+            }
             updateAutoPin(active: showingMirror, flag: &mirrorAutoPinned)
             updateMicPreview()
         }
     }
+    var mirrorOpenID = 0
     private var settingsAutoPinned = false
     private var mirrorAutoPinned = false
 
