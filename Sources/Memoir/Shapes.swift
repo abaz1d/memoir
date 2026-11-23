@@ -198,7 +198,7 @@ struct NotchAuraBackground: View {
     ])
 
     /// Palet fluida Gemini setelah mengendap: biru, ungu, koral (#D96570), dan cyan.
-    private static let settledOuterGradient = Gradient(stops: [
+    static let settledOuterGradient = Gradient(stops: [
         .init(color: geminiBlue, location: 0.00),
         .init(color: geminiViolet, location: 0.24),
         .init(color: geminiCoral, location: 0.44),
@@ -207,12 +207,47 @@ struct NotchAuraBackground: View {
         .init(color: geminiBlue, location: 1.00)
     ])
 
-    private static let settledInnerGradient = Gradient(stops: [
+    static let settledInnerGradient = Gradient(stops: [
         .init(color: geminiCyan, location: 0.00),
         .init(color: geminiBlue, location: 0.30),
         .init(color: geminiViolet, location: 0.60),
         .init(color: geminiCyan, location: 1.00)
     ])
+
+    struct PhaseMetrics {
+        let spinOuter: Double
+        let spinInner: Double
+        let cxOuter: Double
+        let cyOuter: Double
+        let cxInner: Double
+        let cyInner: Double
+        let outerOpacity: Double
+        let innerOpacity: Double
+        let burstOpacity: Double
+        let calmOpacity: Double
+
+        init(date: Date, reduceMotion: Bool, settled: Bool, markFlash: Bool) {
+            let now = reduceMotion ? 0 : date.timeIntervalSinceReferenceDate
+            spinOuter = NotchAuraBackground.cycleAngle(now, period: 3.6)
+            spinInner = 2.0 * .pi - NotchAuraBackground.cycleAngle(now, period: 4.8)
+            cxOuter = reduceMotion ? 0.5 : 0.5 + 0.05 * sin(NotchAuraBackground.cycleAngle(now, period: 5.2))
+            cyOuter = reduceMotion ? 0.48 : 0.48 + 0.04 * cos(NotchAuraBackground.cycleAngle(now, period: 4.1))
+            cxInner = reduceMotion ? 0.5 : 0.5 + 0.04 * cos(NotchAuraBackground.cycleAngle(now, period: 4.7))
+            cyInner = reduceMotion ? 0.48 : 0.48 + 0.04 * sin(NotchAuraBackground.cycleAngle(now, period: 6.3))
+            let waveOuter = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(NotchAuraBackground.cycleAngle(now, period: 3.6)))
+            let waveInner = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(NotchAuraBackground.cycleAngle(now, period: 5.4) + 1.4))
+            let boost = markFlash ? 0.18 : 0.0
+            outerOpacity = min(0.56 + 0.24 * waveOuter + boost, 1.0)
+            innerOpacity = min(0.46 + 0.24 * waveInner + boost, 1.0)
+            burstOpacity = (reduceMotion || settled) ? 0.0 : 1.0
+            calmOpacity = (reduceMotion || settled) ? 1.0 : 0.0
+            self.waveOuter = waveOuter
+            self.waveInner = waveInner
+        }
+
+        let waveOuter: Double
+        let waveInner: Double
+    }
 
     var body: some View {
         let shape = NotchShape(topRadius: topRadius, bottomRadius: bottomRadius)
@@ -223,83 +258,56 @@ struct NotchAuraBackground: View {
         ZStack(alignment: .top) {
             // Aura tetap di dalam TimelineView; container hitam di luarnya supaya spring 60/120Hz tidak tercekik interval TimelineView.
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active || reduceMotion)) { ctx in
-                // Normalisasi fase ke [0, 2π) agar shader Metal tidak kehilangan presisi Float32.
-                let now = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
-                let spinOuter = Self.cycleAngle(now, period: 3.6)
-                let spinInner = 2.0 * .pi - Self.cycleAngle(now, period: 4.8)
-
-                // Pusat gradasi mengorbit halus agar pendarnya hidup tapi tetap simetris di kedua sisi notch.
-                let cxOuter = reduceMotion ? 0.5 : 0.5 + 0.05 * sin(Self.cycleAngle(now, period: 5.2))
-                let cyOuter = reduceMotion ? 0.48 : 0.48 + 0.04 * cos(Self.cycleAngle(now, period: 4.1))
-                let cxInner = reduceMotion ? 0.5 : 0.5 + 0.04 * cos(Self.cycleAngle(now, period: 4.7))
-                let cyInner = reduceMotion ? 0.48 : 0.48 + 0.04 * sin(Self.cycleAngle(now, period: 6.3))
-
-                let waveOuter = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 3.6)))
-                let waveInner = reduceMotion ? 0.6 : (0.5 + 0.5 * sin(Self.cycleAngle(now, period: 5.4) + 1.4))
-                let boost = markFlash ? 0.18 : 0.0
-                let outerOpacity = min(0.56 + 0.24 * waveOuter + boost, 1.0)
-                let innerOpacity = min(0.46 + 0.24 * waveInner + boost, 1.0)
-                let burstOpacity = (reduceMotion || settled) ? 0.0 : 1.0
-                let calmOpacity = (reduceMotion || settled) ? 1.0 : 0.0
+                let p = PhaseMetrics(date: ctx.date, reduceMotion: reduceMotion, settled: settled, markFlash: markFlash)
 
                 // Render aura di resolusi 0.25x dalam buffer Metal tersendiri lalu upscale 4x (blur tetap halus, ringan di GPU).
+                // Memakai fill + stroke agar lengkungan telinga atas (`topRadius`) juga memancarkan pendar penuh sampai tepi atas layar.
                 ZStack {
-                    // Fase muncul: 4 warna inti Google (#3186FF, #FC413D, #FFE432, #00B95C).
-                    smallShape
-                        .fill(AngularGradient(gradient: Self.outerGradient,
-                                              center: UnitPoint(x: cxOuter, y: cyOuter),
-                                              angle: .radians(spinOuter)))
-                        .scaleEffect(x: 1.032 + 0.014 * waveOuter,
-                                     y: 1.024 + 0.010 * waveOuter,
-                                     anchor: .top)
-                        .blur(radius: 5.2)
-                        .opacity(active ? outerOpacity * burstOpacity : 0)
+                    auraLayer(shape: smallShape,
+                              gradient: Self.outerGradient,
+                              center: UnitPoint(x: p.cxOuter, y: p.cyOuter),
+                              angle: p.spinOuter,
+                              scaleX: 1.002 + 0.003 * p.waveOuter,
+                              scaleY: 1.002 + 0.003 * p.waveOuter,
+                              strokeWidth: 2.2,
+                              blur: 2.7,
+                              opacity: active ? p.outerOpacity * p.burstOpacity : 0)
 
-                    smallShape
-                        .fill(AngularGradient(gradient: Self.outerGradient,
-                                              center: UnitPoint(x: cxInner, y: cyInner),
-                                              angle: .radians(spinInner)))
-                        .scaleEffect(x: 1.012 + 0.008 * waveInner,
-                                     y: 1.012 + 0.008 * waveInner,
-                                     anchor: .top)
-                        .blur(radius: 2.1)
-                        .opacity(active ? innerOpacity * burstOpacity : 0)
+                    auraLayer(shape: smallShape,
+                              gradient: Self.outerGradient,
+                              center: UnitPoint(x: p.cxInner, y: p.cyInner),
+                              angle: p.spinInner,
+                              scaleX: 1.001 + 0.002 * p.waveInner,
+                              scaleY: 1.001 + 0.002 * p.waveInner,
+                              strokeWidth: 0.9,
+                              blur: 0.95,
+                              opacity: active ? p.innerOpacity * p.burstOpacity : 0)
 
-                    // Fase mengendap: pendar fluida Gemini biru-ungu-koral-cyan.
-                    smallShape
-                        .fill(AngularGradient(gradient: Self.settledOuterGradient,
-                                              center: UnitPoint(x: cxOuter, y: cyOuter),
-                                              angle: .radians(spinOuter)))
-                        .scaleEffect(x: 1.032 + 0.014 * waveOuter,
-                                     y: 1.024 + 0.010 * waveOuter,
-                                     anchor: .top)
-                        .blur(radius: 5.5)
-                        .opacity(active ? outerOpacity * calmOpacity : 0)
+                    auraLayer(shape: smallShape,
+                              gradient: Self.settledOuterGradient,
+                              center: UnitPoint(x: p.cxOuter, y: p.cyOuter),
+                              angle: p.spinOuter,
+                              scaleX: 1.002 + 0.003 * p.waveOuter,
+                              scaleY: 1.002 + 0.003 * p.waveOuter,
+                              strokeWidth: 2.2,
+                              blur: 2.8,
+                              opacity: active ? p.outerOpacity * p.calmOpacity : 0)
 
-                    smallShape
-                        .fill(AngularGradient(gradient: Self.settledInnerGradient,
-                                              center: UnitPoint(x: cxInner, y: cyInner),
-                                              angle: .radians(spinInner)))
-                        .scaleEffect(x: 1.011 + 0.008 * waveInner,
-                                     y: 1.011 + 0.008 * waveInner,
-                                     anchor: .top)
-                        .blur(radius: 2.25)
-                        .opacity(active ? innerOpacity * calmOpacity : 0)
+                    auraLayer(shape: smallShape,
+                              gradient: Self.settledInnerGradient,
+                              center: UnitPoint(x: p.cxInner, y: p.cyInner),
+                              angle: p.spinInner,
+                              scaleX: 1.001 + 0.002 * p.waveInner,
+                              scaleY: 1.001 + 0.002 * p.waveInner,
+                              strokeWidth: 0.9,
+                              blur: 0.95,
+                              opacity: active ? p.innerOpacity * p.calmOpacity : 0)
                 }
                 .frame(width: glowW, height: glowH)
-                .padding(18)
-                // Masking vertikal di koordinat 0.25x (top smallShape di y = 18): tepi paling atas bersih (1pt), lalu meruncing halus mengikuti lengkungan topRadius kontainer.
-                .mask {
-                    VStack(spacing: 0) {
-                        Color.clear.frame(height: 18.25)
-                        LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
-                            .frame(height: 2.5)
-                        Color.white
-                    }
-                }
+                .padding(22)
                 .drawingGroup()
                 .scaleEffect(4.0, anchor: .top)
-                .offset(y: -72)
+                .offset(y: -88)
                 .frame(width: width, height: height, alignment: .top)
             }
             .animation(.easeOut(duration: active ? 0.30 : 0.16).delay(active ? 0.07 : 0), value: active)
@@ -320,11 +328,11 @@ struct NotchAuraBackground: View {
                             lineWidth: 4.5)
                     .clipShape(shape)
                     .mask {
-                        // Sisakan ~2.5pt di tepi paling atas agar garis rata bezel tetap bersih, sementara border naik penuh ke lengkungan atas.
+                        // Sisakan ~1.5pt di tepi paling atas agar garis rata bezel tetap bersih, sementara border naik sampai ke tepi atas layar.
                         VStack(spacing: 0) {
-                            Color.clear.frame(height: 2.5)
+                            Color.clear.frame(height: 1.5)
                             LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
-                                .frame(height: active ? 8 : 4)
+                                .frame(height: 2)
                             Color.white
                         }
                     }
@@ -353,6 +361,27 @@ struct NotchAuraBackground: View {
         }
     }
 
+    private func auraLayer(
+        shape: NotchShape,
+        gradient: Gradient,
+        center: UnitPoint,
+        angle: Double,
+        scaleX: CGFloat,
+        scaleY: CGFloat,
+        strokeWidth: CGFloat,
+        blur: CGFloat,
+        opacity: Double
+    ) -> some View {
+        let style = AngularGradient(gradient: gradient, center: center, angle: .radians(angle))
+        return ZStack {
+            shape.fill(style)
+            shape.stroke(style, style: StrokeStyle(lineWidth: strokeWidth, lineCap: .round, lineJoin: .round))
+        }
+        .scaleEffect(x: scaleX, y: scaleY, anchor: .center)
+        .blur(radius: blur)
+        .opacity(opacity)
+    }
+
     private func scheduleSettle() {
         settleTask?.cancel()
         settleTask = Task {
@@ -366,5 +395,131 @@ struct NotchAuraBackground: View {
 
     static func cycleAngle(_ time: TimeInterval, period: TimeInterval) -> Double {
         (time.truncatingRemainder(dividingBy: period) / period) * 2.0 * .pi
+    }
+}
+
+/// Garis lengkung di tepi paling atas layar (mengikuti sudut atas kiri/kanan layar bila ber-notch).
+private struct TopScreenEdgeShape: Shape {
+    var cornerRadius: CGFloat
+
+    func path(in r: CGRect) -> Path {
+        let rad = min(max(cornerRadius, 0), min(r.width * 0.5, r.height))
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.minY + rad))
+        if rad > 0 {
+            p.addArc(center: CGPoint(x: r.minX + rad, y: r.minY + rad),
+                     radius: rad,
+                     startAngle: .degrees(180),
+                     endAngle: .degrees(270),
+                     clockwise: false)
+        }
+        p.addLine(to: CGPoint(x: r.maxX - rad, y: r.minY))
+        if rad > 0 {
+            p.addArc(center: CGPoint(x: r.maxX - rad, y: r.minY + rad),
+                     radius: rad,
+                     startAngle: .degrees(270),
+                     endAngle: .degrees(360),
+                     clockwise: false)
+        }
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        return p
+    }
+}
+
+/// Pendar aura di sepanjang tepi atas layar (kiri & kanan panel notch) agar menyambung ke tepi kiri/kanan layar.
+struct TopEdgeAuraView: View {
+    @ObservedObject var model: RecorderModel
+    var cornerRadius: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settled = false
+    @State private var settleTask: Task<Void, Never>?
+
+    private var active: Bool { model.expanded }
+    private var markFlash: Bool { model.markFlash != nil }
+
+    var body: some View {
+        let edgeShape = TopScreenEdgeShape(cornerRadius: cornerRadius)
+        let edgeHeight = max(cornerRadius + 16, 26)
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active || reduceMotion)) { ctx in
+            let p = NotchAuraBackground.PhaseMetrics(date: ctx.date,
+                                                     reduceMotion: reduceMotion,
+                                                     settled: settled,
+                                                     markFlash: markFlash)
+            let outerStroke = StrokeStyle(lineWidth: 16, lineCap: .round, lineJoin: .round)
+            let innerStroke = StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round)
+            let center = UnitPoint(x: p.cxOuter, y: 2.8)
+
+            ZStack {
+                edgeShape
+                    .stroke(AngularGradient(gradient: NotchAuraBackground.outerGradient,
+                                            center: center,
+                                            angle: .radians(p.spinOuter)),
+                            style: outerStroke)
+                    .blur(radius: 14)
+                    .opacity(active ? p.outerOpacity * p.burstOpacity : 0)
+
+                edgeShape
+                    .stroke(AngularGradient(gradient: NotchAuraBackground.outerGradient,
+                                            center: center,
+                                            angle: .radians(p.spinInner)),
+                            style: innerStroke)
+                    .blur(radius: 4.5)
+                    .opacity(active ? p.innerOpacity * p.burstOpacity : 0)
+
+                edgeShape
+                    .stroke(AngularGradient(gradient: NotchAuraBackground.settledOuterGradient,
+                                            center: center,
+                                            angle: .radians(p.spinOuter)),
+                            style: outerStroke)
+                    .blur(radius: 14)
+                    .opacity(active ? p.outerOpacity * p.calmOpacity : 0)
+
+                edgeShape
+                    .stroke(AngularGradient(gradient: NotchAuraBackground.settledInnerGradient,
+                                            center: center,
+                                            angle: .radians(p.spinInner)),
+                            style: innerStroke)
+                    .blur(radius: 4.5)
+                    .opacity(active ? p.innerOpacity * p.calmOpacity : 0)
+            }
+            .frame(height: edgeHeight)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .mask {
+                // Pertahankan penuh di tepi atas layar, lalu meluruh halus di ujung lengkungan sudut kiri/kanan.
+                LinearGradient(stops: [
+                    .init(color: .white, location: 0),
+                    .init(color: .white, location: 0.38),
+                    .init(color: .clear, location: 1),
+                ], startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .animation(.easeOut(duration: active ? 0.30 : 0.16).delay(active ? 0.07 : 0), value: active)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .onAppear {
+            if active && !reduceMotion { scheduleSettle() }
+        }
+        .onChange(of: active) { _, next in
+            settleTask?.cancel()
+            if next {
+                if !reduceMotion { scheduleSettle() }
+            } else {
+                settleTask = Task {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard !Task.isCancelled else { return }
+                    settled = false
+                }
+            }
+        }
+    }
+
+    private func scheduleSettle() {
+        settleTask?.cancel()
+        settleTask = Task {
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled, active else { return }
+            withAnimation(.easeInOut(duration: 1.3)) { settled = true }
+        }
     }
 }

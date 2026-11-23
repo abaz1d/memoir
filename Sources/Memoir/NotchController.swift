@@ -35,8 +35,11 @@ final class NotchController {
     private var lastTopBarClickLoc = NSPoint.zero
     private let panelSize = CGSize(width: 760, height: 800)
     private let flash = ScreenFlash()
+    private var topEdgeWindow: ScreenFlashWindow?
+    private var topEdgeHideTask: Task<Void, Never>?
     private var flashSub: AnyCancellable?
     private var phaseSub: AnyCancellable?
+    private var expandedSub: AnyCancellable?
     private let annotationController: AnnotationController
 
     init(model: RecorderModel) {
@@ -81,6 +84,15 @@ final class NotchController {
                     } else {
                         self.tick()
                     }
+                }
+            }
+
+        expandedSub = model.$expanded
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.syncTopEdgeAura(active: self.model.expanded)
                 }
             }
 
@@ -198,6 +210,58 @@ final class NotchController {
                            y: screen.frame.maxY - panelSize.height,
                            width: panelSize.width, height: panelSize.height)
         panel.setFrame(frame, display: true)
+        layoutTopEdgeWindow(on: screen)
+    }
+
+    private func layoutTopEdgeWindow(on screen: NSScreen) {
+        guard let window = topEdgeWindow else { return }
+        let corner = Self.screenTopCornerRadius(for: screen)
+        let stripHeight = max(screen.safeAreaInsets.top, 38) + 40
+        let frame = NSRect(x: screen.frame.minX,
+                           y: screen.frame.maxY - stripHeight,
+                           width: screen.frame.width,
+                           height: stripHeight)
+        window.setFrame(frame, display: true)
+        if let hosting = window.contentView as? ZeroSafeAreaHostingView<TopEdgeAuraView> {
+            hosting.rootView = TopEdgeAuraView(model: model, cornerRadius: corner)
+        }
+    }
+
+    private func syncTopEdgeAura(active: Bool) {
+        topEdgeHideTask?.cancel()
+        topEdgeHideTask = nil
+        if active {
+            guard let screen else { return }
+            let corner = Self.screenTopCornerRadius(for: screen)
+            let window = topEdgeWindow ?? makeTopEdgeWindow(cornerRadius: corner)
+            topEdgeWindow = window
+            layoutTopEdgeWindow(on: screen)
+            window.order(.below, relativeTo: panel.windowNumber)
+        } else if let window = topEdgeWindow {
+            topEdgeHideTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 240_000_000)
+                guard !Task.isCancelled, let self, !self.model.expanded else { return }
+                window.orderOut(nil)
+            }
+        }
+    }
+
+    private func makeTopEdgeWindow(cornerRadius: CGFloat) -> ScreenFlashWindow {
+        let window = ScreenFlashWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        window.sharingType = .none
+        window.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        window.contentView = ZeroSafeAreaHostingView(rootView: TopEdgeAuraView(model: model, cornerRadius: cornerRadius))
+        return window
+    }
+
+    static func screenTopCornerRadius(for screen: NSScreen) -> CGFloat {
+        screen.safeAreaInsets.top > 0 ? max(12, (screen.safeAreaInsets.top * 0.48).rounded()) : 0
     }
 
     private func tick() {
@@ -268,9 +332,7 @@ final class ScreenFlash {
     func show(on screen: NSScreen, belowWindowNumber notchWindowNumber: Int) {
         token += 1
         let current = token
-        let topRadius: CGFloat = screen.safeAreaInsets.top > 0
-            ? max(12, (screen.safeAreaInsets.top * 0.48).rounded())
-            : 0
+        let topRadius = NotchController.screenTopCornerRadius(for: screen)
         let bottomRadius: CGFloat = 0
         let content = ScreenFlashView(topRadius: topRadius, bottomRadius: bottomRadius)
 
