@@ -88,6 +88,24 @@ struct SettingsPanel: View {
                                           title: \.title)
                         }
                         .padding(.top, 2)
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(L10n.settingsMicGainTitle).font(.system(size: 12, weight: .medium))
+                                Text(L10n.settingsMicGainDetail)
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.white.opacity(0.5))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            SegmentedPill(options: MicMixGain.allCases,
+                                          selection: $model.micMixGain,
+                                          horizontalPadding: 6,
+                                          title: \.title)
+                        }
+                        .padding(.top, 2)
+                        toggle(L10n.settingsKeepMicStem,
+                               detail: L10n.settingsKeepMicStemDetail,
+                               isOn: $model.keepMicStem)
                     }
                     sectionDivider
                     section(L10n.settingsTranscriptSection) {
@@ -106,6 +124,19 @@ struct SettingsPanel: View {
                                           horizontalPadding: 7,
                                           title: \.title)
                         }
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(L10n.settingsVocabTitle).font(.system(size: 12, weight: .medium))
+                            Text(L10n.settingsVocabDetail)
+                                .font(.system(size: 10))
+                                .foregroundColor(.white.opacity(0.5))
+                                .fixedSize(horizontal: false, vertical: true)
+                            TextField(L10n.settingsVocabPlaceholder, text: $model.transcriptVocabulary)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 11))
+                                .padding(.horizontal, 8).padding(.vertical, 5)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
+                        }
+                        .padding(.top, 4)
                     }
                     sectionDivider
                     section(L10n.settingsWhileRecordingSection) {
@@ -152,6 +183,16 @@ struct SettingsPanel: View {
                                isOn: $model.showMenuBarIcon)
                         folderRow
                             .padding(.top, 2)
+                        actionRow(L10n.settingsSetupTitle,
+                                  detail: L10n.settingsSetupDetail,
+                                  buttonTitle: L10n.settingsSetupButton,
+                                  icon: "wand.and.stars",
+                                  fill: Color.white.opacity(0.14),
+                                  a11yLabel: L10n.settingsSetupTitle) {
+                            model.showingSettings = false
+                            NotificationCenter.default.post(name: .memoirOpenSetupWizard, object: nil)
+                        }
+                        .padding(.top, 2)
                         actionRow(L10n.menuQuit,
                                   detail: L10n.settingsQuitDetail,
                                   buttonTitle: L10n.settingsQuitButton,
@@ -442,7 +483,20 @@ struct RecordingDetailView: View {
                     if job == nil, let transcript {
                         if !transcript.segments.isEmpty {
                             transcriptAction(L10n.copyTitle, icon: "doc.on.doc") { model.copyTranscript() }
-                            transcriptAction(L10n.saveTxtTitle, icon: "square.and.arrow.down") { model.exportTranscript(file) }
+                            Menu {
+                                ForEach(TranscriptFormat.allCases, id: \.self) { format in
+                                    Button(".\(format.rawValue)") { model.exportTranscript(file, format: format) }
+                                }
+                            } label: {
+                                Label(L10n.saveTitle, systemImage: "square.and.arrow.down")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .padding(.horizontal, 7).padding(.vertical, 3)
+                                    .background(Capsule().fill(Color.white.opacity(0.1)))
+                                    .contentShape(Capsule())
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
                         }
                         transcriptAction(L10n.redoTitle, icon: "arrow.clockwise") { confirmRedo = true }
                     }

@@ -18,6 +18,7 @@ struct NotchLayoutKey: Hashable {
     let micListRows: Int
     let noMics: Bool
     let multiMic: Bool
+    let onlineMicRow: Bool
     let topInset: CGFloat
     let language: AppLanguage
 }
@@ -53,8 +54,28 @@ final class RecorderModel: ObservableObject {
     @Published var resolution: VideoResolution = Prefs.raw("memoir.videoResolution", default: .p720) {
         didSet { Prefs.set("memoir.videoResolution", resolution.rawValue) }
     }
-    /// Online: ikutkan mic Anda (selain suara sumber). Default mati.
-    @Published var onlineMic = false
+    /// Online: ikutkan mic Anda (selain suara sumber). Pilihan terakhir diingat.
+    @Published var onlineMic = Prefs.bool("memoir.onlineMic") {
+        didSet {
+            Prefs.set("memoir.onlineMic", onlineMic)
+            updateMicPreview()
+        }
+    }
+    /// Online: mic pilihan (nil = ikut default sistem).
+    @Published var onlineMicID: String? = Prefs.string("memoir.onlineMicID") {
+        didSet {
+            Prefs.set("memoir.onlineMicID", onlineMicID)
+            updateMicPreview()
+        }
+    }
+    /// Online: seberapa keras mic dibanding suara meeting di hasil akhir.
+    @Published var micMixGain: MicMixGain = Prefs.raw(MixSettings.micGainKey, default: .normal) {
+        didSet { Prefs.set(MixSettings.micGainKey, micMixGain.rawValue) }
+    }
+    /// Online: simpan suara mic juga sebagai file terpisah.
+    @Published var keepMicStem = Prefs.bool(MixSettings.keepMicStemKey) {
+        didSet { Prefs.set(MixSettings.keepMicStemKey, keepMicStem) }
+    }
 
     // Daftar rekaman
     @Published var showingLibrary = false {
@@ -195,7 +216,15 @@ final class RecorderModel: ObservableObject {
     let transcriptLimit = RecorderModel.maxTranscripts
     @Published var library: [RecordingFile] = []
     @Published var libraryFilter: LibraryFilter = .semua
-    @Published var librarySearch = ""
+    @Published var librarySearch = "" {
+        didSet { scheduleTranscriptSearch() }
+    }
+    /// Rekaman yang ISI transkripnya cocok dengan pencarian (selain yang namanya cocok).
+    @Published var transcriptHits: Set<URL> = []
+    var transcriptSearchTask: Task<Void, Never>?
+    @Published var transcriptVocabulary = Prefs.string(WhisperModelSpec.vocabularyKey) ?? "" {
+        didSet { Prefs.set(WhisperModelSpec.vocabularyKey, transcriptVocabulary) }
+    }
     @Published var playingURL: URL?
     @Published var playProgress: Double = 0
     var player: AVAudioPlayer?
@@ -309,6 +338,9 @@ final class RecorderModel: ObservableObject {
     private var memoNames: [String] = []
     private var activeMemoOutput: MemoOutput = .gabung
     var isStarting = false
+    /// Penghitung tick timer rekaman untuk cek ruang disk berkala, dan penanda peringatan sudah tampil.
+    var diskTicks = 0
+    var diskWarned = false
 
     // Sumber & tab browser
     var shareable: SCShareableContent?
@@ -529,6 +561,7 @@ final class RecorderModel: ObservableObject {
                        micListRows: min(max(mics.count, 1), 4),
                        noMics: mics.isEmpty,
                        multiMic: selectedMicIDs.count > 1,
+                       onlineMicRow: mode == .tab && onlineMic,
                        topInset: topInset,
                        language: language)
     }
@@ -607,6 +640,11 @@ final class RecorderModel: ObservableObject {
     var recordingsDirDisplay: String {
         let path = (isCustomRecordingsDir ? URL(fileURLWithPath: customRecordingsPath, isDirectory: true) : Self.defaultRecordingsDir)
             .standardizedFileURL.path
+        return Self.displayPath(path)
+    }
+
+    static func displayPath(_ rawPath: String) -> String {
+        let path = URL(fileURLWithPath: rawPath).standardizedFileURL.path
         let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
         if path == home { return "~" }
         if path.hasPrefix(home + "/") {
@@ -756,7 +794,7 @@ final class RecorderModel: ObservableObject {
 
     /// Menyalakan mic di tengah rekaman layar/jendela/app yang awalnya dimulai tanpa mic.
     private func startLateMic() async {
-        guard let mic = AVCaptureDevice.default(for: .audio) else {
+        guard let mic = onlineMicDevice() else {
             activeUsesMic = false
             message = L10n.tabMicMissingMessage
             return
@@ -770,8 +808,7 @@ final class RecorderModel: ObservableObject {
         }
         micEngine.setMuted(false)
         micEngine.setPaused(isPaused)
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("memoir-latemic-\(UUID().uuidString).mov")
+        let url = Recovery.workFile("memoir-latemic-\(UUID().uuidString).mov")
         lateMicOffset = recordingTime
         do {
             try await micEngine.start(source: .microphones([mic.uniqueID]), outputURL: url)
@@ -868,6 +905,12 @@ final class RecorderModel: ObservableObject {
             }
             await stopMicPreviewAndWait()
             do {
+                let free = DiskGuard.lowestAvailable(folder: dir)
+                guard DiskGuard.canStart(availableBytes: free) else {
+                    phase = .idle
+                    message = L10n.diskTooLowToStartMessage(gigabytes: Double(free ?? 0) / 1_073_741_824)
+                    return
+                }
                 // Online: mic hanya bila tombol mic dinyalakan. Offline: selalu.
                 let wantsMic = mode == .tab ? onlineMic : true
                 let micGranted = wantsMic ? await AVCaptureDevice.requestAccess(for: .audio) : false
@@ -878,8 +921,7 @@ final class RecorderModel: ObservableObject {
 
                 let source: CaptureSource
                 var follow: (pid: pid_t, windowID: CGWindowID)?
-                let output = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("memoir-\(UUID().uuidString).mov")
+                let output = Recovery.workFile("memoir-\(UUID().uuidString).mov")
                 switch mode {
                 case .tab:
                     guard let selected = selectedSource, isAvailable(selected) else {
@@ -947,6 +989,7 @@ final class RecorderModel: ObservableObject {
                 engine.setPreviewHighRate(expanded)
                 setPreview(nil)
                 if mode != .tab { activeAudioOnly = false }
+                engine.preferredMicUID = onlineMicID
                 try await engine.start(source: source, outputURL: output)
 
                 activeMode = mode
@@ -973,11 +1016,15 @@ final class RecorderModel: ObservableObject {
         pauseBegan = nil
         startDate = Date()
         elapsed = 0
+        diskTicks = 0
+        diskWarned = false
         phase = .recording
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.phase == .recording, !self.isPaused else { return }
+                self.diskTicks += 1
+                if self.diskTicks % 20 == 0 { self.checkDiskWhileRecording() }
                 self.elapsed = Date().timeIntervalSince(self.startDate) - self.pausedTotal
             }
         }
@@ -1045,6 +1092,11 @@ final class RecorderModel: ObservableObject {
             if let raw {
                 switch mode {
                 case .tab:
+                    var micStem: URL?
+                    if let finalURL, MixSettings.keepMicStem {
+                        micStem = await PostProcessor.exportMicStem(raw: raw, extraAudio: lateMic, extraOffset: lateMicOffset,
+                                                                    to: PostProcessor.micStemURL(for: finalURL))
+                    }
                     if let finalURL, activeAudioOnly {
                         files = [await PostProcessor.finalizeAudio(raw: raw, final: finalURL,
                                                                    extraAudio: lateMic, extraOffset: lateMicOffset)]
@@ -1055,6 +1107,7 @@ final class RecorderModel: ObservableObject {
                         if let lateMic { try? FileManager.default.removeItem(at: lateMic) }
                         files = [raw]
                     }
+                    if let micStem { files.append(micStem) }
                 case .voiceMemo:
                     if let lateMic { try? FileManager.default.removeItem(at: lateMic) }
                     if let memoBase {
@@ -1157,6 +1210,9 @@ final class RecorderModel: ObservableObject {
         case 0: message = L10n.emptyRecordingMessage
         case 1: message = L10n.savedSingleMessage(files[0].lastPathComponent)
         default: message = L10n.savedMultipleMessage(count: files.count, list: files.map(\.lastPathComponent).joined(separator: ", "))
+        }
+        if files.contains(where: { $0.pathExtension.lowercased() == "mov" }) {
+            message = (message ?? "") + " " + L10n.processingFallbackNote
         }
         if let note, !note.isEmpty { message = (message ?? "") + " " + note }
     }

@@ -108,6 +108,37 @@ extension RecorderModel {
         }
     }
 
+    // MARK: - Cari di isi transkrip
+
+    /// Dipanggil tiap `librarySearch` berubah: cari teks di transkrip semua rekaman (di luar main thread,
+    /// ditunda sebentar supaya tidak jalan di tiap ketukan huruf).
+    func scheduleTranscriptSearch() {
+        transcriptSearchTask?.cancel()
+        let query = librarySearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            if !transcriptHits.isEmpty { transcriptHits = [] }
+            return
+        }
+        transcriptSearchTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard let self, !Task.isCancelled else { return }
+            let urls = self.library.filter(\.hasTranscript).map(\.url)
+            let hits = await Task.detached(priority: .utility) { () -> Set<URL> in
+                var found = Set<URL>()
+                for url in urls {
+                    if Task.isCancelled { break }
+                    guard let transcript = TranscriptStore.load(for: url) else { continue }
+                    if transcript.segments.contains(where: {
+                        $0.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+                    }) { found.insert(url) }
+                }
+                return found
+            }.value
+            guard !Task.isCancelled else { return }
+            self.transcriptHits = hits
+        }
+    }
+
     // MARK: - Transkrip di detail rekaman
 
     /// Lompat ke detik tertentu lalu putar (klik satu baris transkrip).
@@ -124,12 +155,12 @@ extension RecorderModel {
         message = L10n.transcriptCopiedMessage
     }
 
-    /// Simpan sebagai .txt di sebelah rekamannya, lalu tampilkan di Finder.
-    func exportTranscript(_ file: RecordingFile) {
+    /// Simpan sebagai .txt / .srt / .vtt di sebelah rekamannya, lalu tampilkan di Finder.
+    func exportTranscript(_ file: RecordingFile, format: TranscriptFormat = .txt) {
         guard let transcript = detailTranscript else { return }
-        let dest = file.url.deletingPathExtension().appendingPathExtension("txt")
+        let dest = file.url.deletingPathExtension().appendingPathExtension(format.rawValue)
         do {
-            try transcript.plainText.write(to: dest, atomically: true, encoding: .utf8)
+            try transcript.text(as: format).write(to: dest, atomically: true, encoding: .utf8)
             message = L10n.savedSingleMessage(dest.lastPathComponent)
             NSWorkspace.shared.activateFileViewerSelecting([dest])
         } catch {

@@ -407,6 +407,7 @@ struct NotchView: View {
             if mode == .tab {
                 sourcePicker
                 audioOnlyToggle
+                if model.onlineMic { onlineMicRow }
             }
             if mode == .voiceMemo { micPicker }
 

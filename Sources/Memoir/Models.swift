@@ -201,6 +201,7 @@ enum Browsers {
 
     /// Folder data browser berbasis Chromium (relatif ke ~/Library/Application Support).
     static let chromiumAppSupportDirs: [String] = chromiumEntries.flatMap(\.appSupportDirs)
+    static let chromiumBundleIDs: [String] = chromiumEntries.map(\.prefix)
 
     static func matches(_ bundleID: String) -> Bool {
         prefixes.contains { bundleID.hasPrefix($0) }
@@ -238,4 +239,23 @@ enum Prefs {
     static func set(_ key: String, _ value: Any?) {
         UserDefaults.standard.set(value, forKey: key)
     }
+}
+
+// MARK: - Penggabungan suara (Online)
+
+/// Penguatan suara mic saat digabung ke hasil rekaman Online (suara meeting selalu 100%).
+enum MicMixGain: Double, CaseIterable, Identifiable {
+    case half = 0.5, normal = 1.0, louder = 1.5, loudest = 2.0
+
+    var id: Double { rawValue }
+    var title: String { "\(Int((rawValue * 100).rounded()))%" }
+}
+
+/// Pengaturan penggabungan; dibaca `PostProcessor` saat rekaman selesai.
+enum MixSettings {
+    static let micGainKey = "memoir.micMixGain"
+    static let keepMicStemKey = "memoir.keepMicStem"
+
+    static var micGain: Float { Float(Prefs.raw(micGainKey, default: MicMixGain.normal).rawValue) }
+    static var keepMicStem: Bool { Prefs.bool(keepMicStemKey) }
 }

@@ -48,8 +48,10 @@ enum TranscriptStore {
     }
 
     static func save(_ transcript: Transcript, for file: URL) {
-        if let data = try? JSONEncoder().encode(transcript) {
-            try? data.write(to: url(for: file), options: .atomic)
+        do {
+            try JSONEncoder().encode(transcript).write(to: url(for: file), options: .atomic)
+        } catch {
+            Log.transcript.error("menyimpan transkrip gagal: \(error.localizedDescription, privacy: .public)")
         }
     }
 }
@@ -151,6 +153,7 @@ struct SegmentBuilder {
         "jangan lupa like", "jangan lupa subscribe", "like dan subscribe", "like, share, dan subscribe",
         "subtitle by", "subtitles by", "terjemahan oleh", "diterjemahkan oleh", "amara.org",
         "berikut transkrip rapat", "istilah teknis tetap dalam bahasa inggris",
+        "nama dan istilah yang sering disebut",
     ]
 
     static func isHallucination(_ text: String, noSpeechProb: Double) -> Bool {
@@ -160,5 +163,48 @@ struct SegmentBuilder {
         let words = lowered.split(separator: " ").count
         // Frasa hantu hanya dibuang bila berdiri sendiri (baris pendek), bukan bagian kalimat panjang.
         return words <= 12 && phantomPhrases.contains { lowered.contains($0) }
+    }
+}
+
+// MARK: - Format ekspor
+
+enum TranscriptFormat: String, CaseIterable {
+    case txt, srt, vtt
+}
+
+extension Transcript {
+    /// `HH:MM:SS<pemisah>mmm`; SRT memakai koma, WebVTT memakai titik.
+    static func timestamp(_ seconds: Double, separator: String) -> String {
+        let ms = max(Int((seconds * 1000).rounded()), 0)
+        let clock = String(format: "%02d:%02d:%02d", ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60)
+        return clock + separator + String(format: "%03d", ms % 1000)
+    }
+
+    /// Baris tanpa durasi akan dilewati sebagian pemutar, jadi beri durasi minimal.
+    private func cueRange(_ segment: TranscriptSegment, separator: String) -> String {
+        let end = max(segment.end, segment.start + 0.2)
+        return Self.timestamp(segment.start, separator: separator) + " --> " + Self.timestamp(end, separator: separator)
+    }
+
+    /// SubRip (.srt), dipakai hampir semua pemutar video.
+    var srt: String {
+        segments.enumerated()
+            .map { index, segment in "\(index + 1)\n\(cueRange(segment, separator: ","))\n\(segment.text)\n" }
+            .joined(separator: "\n")
+    }
+
+    /// WebVTT (.vtt), untuk pemutar di web.
+    var vtt: String {
+        "WEBVTT\n\n" + segments
+            .map { segment in "\(cueRange(segment, separator: "."))\n\(segment.text)\n" }
+            .joined(separator: "\n")
+    }
+
+    func text(as format: TranscriptFormat) -> String {
+        switch format {
+        case .txt: return plainText
+        case .srt: return srt
+        case .vtt: return vtt
+        }
     }
 }

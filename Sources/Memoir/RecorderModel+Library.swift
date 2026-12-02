@@ -43,7 +43,7 @@ extension RecorderModel {
         let query = librarySearch.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return byType }
         return byType.filter {
-            $0.url.lastPathComponent.localizedCaseInsensitiveContains(query)
+            $0.url.lastPathComponent.localizedCaseInsensitiveContains(query) || transcriptHits.contains($0.url)
         }
     }
 

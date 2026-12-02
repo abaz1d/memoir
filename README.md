@@ -8,32 +8,58 @@ Perekam meeting untuk macOS yang hidup di notch MacBook. Arahkan kursor ke notch
   - **Layar penuh**: satu layar utuh (panel Memoir tidak ikut terekam).
   - **Aplikasi**: semua jendela satu aplikasi.
   - **Jendela**: buka panah di samping aplikasi, pilih satu jendela.
-  - **Tab browser**: buka panah di samping Chrome (atau Edge/Brave/Arc), pilih satu tab.
+  - **Tab browser** *(opsional)*: buka panah di samping Chrome (atau Edge/Brave/Arc), pilih satu tab.
     Butuh ekstensi di folder [`ChromeExtension`](ChromeExtension/README.md). Tab tetap terekam
-    walau Anda pindah tab atau aplikasi.
+    walau Anda pindah tab atau aplikasi. Semua mode lain tetap berjalan tanpa ekstensi.
 - **Audio Mac**: hanya audio internal Mac (tanpa mic, tanpa video) ke `.m4a`.
 - **Voice Memo**: satu atau beberapa mic ke `.m4a` (gabung / terpisah / keduanya), dengan jeda.
+- **Cermin**: pratinjau kamera depan cepat dari notch sebelum masuk meeting (tidak direkam).
+- **Penanda momen (Marker)**: tandai detik penting selama merekam untuk melompat cepat saat memutar ulang.
 - **Mute / unmute mic** kapan pun selama merekam.
 - Indikator merah + durasi + gelombang suara di samping notch selama merekam.
-- **Transkrip** (ucapan jadi teks, bahasa Indonesia): tombol gelembung teks di kartu rekaman.
-  Diproses di Mac ini oleh model bawaan macOS (butuh macOS 26+), berjalan di latar belakang,
-  paling banyak 2 sekaligus dan sisanya antre. Hasilnya bisa dibaca sambil memutar rekaman
-  (klik satu baris untuk lompat), disalin, atau disimpan sebagai `.txt`.
+- **Transkrip offline** (berbasis `whisper.cpp`, model `whisper-large-v3-turbo-q8_0`, bahasa Indonesia + kosakata khusus):
+  tombol gelembung teks di kartu rekaman. Model diunduh otomatis sekali saat pertama dipakai, berjalan di Mac ini,
+  maksimal 2 antrean bersamaan. Hasilnya bisa dibaca sambil memutar rekaman (klik satu baris untuk lompat),
+  disalin, atau diekspor sebagai `.txt`, `.srt`, maupun `.vtt`.
 
 Hasil rekaman ada di `~/Movies/Memoir`.
 
-## Build
+## Instalasi
 
-Butuh macOS 13+ dan Xcode (atau Command Line Tools).
+Butuh **macOS 14.0+**.
+
+### Dari GitHub Releases (tanpa Xcode)
+
+1. Unduh **`Memoir.dmg`** dari halaman **Releases**, buka, lalu seret **Memoir.app** ke folder **Applications**.
+2. Karena aplikasi ini open-source dan belum di-notarize Apple Developer berbayar, saat pertama dibuka macOS akan menampilkan peringatan keamanan (*"Apple cannot check it for malicious software"* / *"unidentified developer"*):
+   - Buka **System Settings → Privacy & Security**, gulir ke bagian **Security**, lalu klik **Open Anyway** di sebelah Memoir, kemudian konfirmasi **Open**.
+   - Atau lewat Terminal (sekali saja):
+     ```bash
+     xattr -cr /Applications/Memoir.app
+     ```
+3. Setelah terbuka, **Setup Wizard** di dalam aplikasi akan langsung memandu Anda langkah demi langkah:
+   - Memberikan izin **Screen & System Audio Recording**, **Microphone**, dan **Camera** (opsional).
+   - Menentukan folder penyimpanan `ChromeExtension` (default di `~/Documents/Memoir/ChromeExtension`, bisa diganti) lalu memandu **Developer mode → Load unpacked** di Chrome secara interaktif — atau bisa klik **Lewati (Skip)** bila tidak butuh rekam 1 tab browser.
+
+### Build dari Source
+
+Butuh macOS 14+ dan Xcode (atau Command Line Tools):
 
 ```bash
 ./build.sh run
 ```
 
-Saat pertama dipakai, izinkan **Microphone** dan **Screen & System Audio Recording**
-(System Settings → Privacy & Security), lalu buka ulang Memoir.
+Untuk membuat paket rilis **`build/Memoir.dmg`** siap upload ke GitHub Releases:
 
-Untuk rekam tab browser, pasang juga ekstensinya: lihat [`ChromeExtension/README.md`](ChromeExtension/README.md).
+```bash
+./build.sh release
+```
+
+Untuk menjalankan unit test:
+
+```bash
+swift test
+```
 
 ## Cara kerja rekam tab
 

@@ -7,7 +7,7 @@ extension RecorderModel {
 
     func requestTab(bundleID: String, tabID: Int, base: URL, micEnabled: Bool, audioOnly: Bool) {
         let requestID = UUID().uuidString
-        let part = FileManager.default.temporaryDirectory.appendingPathComponent("memoir-tab-\(requestID).part")
+        let part = Recovery.workFile("memoir-tab-\(requestID).part")
         guard bridge.requestCapture(bundleID: bundleID, tabID: tabID, requestID: requestID,
                                     fileURL: part, audioOnly: audioOnly,
                                     maxHeight: resolution.tabMaxHeight,
@@ -76,13 +76,13 @@ extension RecorderModel {
 
     /// Mic Anda direkam Memoir sendiri, lalu digabung dengan rekaman tab saat disimpan.
     func startTabMic(requestID: String) async {
-        guard let mic = AVCaptureDevice.default(for: .audio) else {
+        guard let mic = onlineMicDevice() else {
             activeUsesMic = false
             message = L10n.tabMicMissingMessage
             syncTabControlState()
             return
         }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("memoir-mic-\(UUID().uuidString).mov")
+        let url = Recovery.workFile("memoir-mic-\(UUID().uuidString).mov")
         engine.setMuted(isMuted)
         engine.setPaused(isPaused)
         let offset = recordingTime

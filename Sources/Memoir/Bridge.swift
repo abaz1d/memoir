@@ -185,10 +185,12 @@ final class Bridge: @unchecked Sendable {
             if fwOK, signAdHoc(relay) {
                 hostPath = relay.path
             } else {
+                Log.bridge.error("menandatangani relay gagal; memakai biner di dalam Memoir.app")
                 try? fm.removeItem(at: relay)
                 try? fm.removeItem(at: relayFW)
             }
         } else {
+            Log.bridge.error("menyalin relay keluar dari .app gagal; memakai biner di dalam Memoir.app")
             try? fm.removeItem(at: relayFW)
         }
 
@@ -201,7 +203,10 @@ final class Bridge: @unchecked Sendable {
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: manifest,
                                                       options: [.prettyPrinted, .withoutEscapingSlashes])
-        else { return [] }
+        else {
+            Log.bridge.error("membuat manifest native messaging gagal")
+            return []
+        }
         let support = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
         var written: [String] = []
         for dir in Browsers.chromiumAppSupportDirs {
@@ -209,8 +214,11 @@ final class Bridge: @unchecked Sendable {
             guard fm.fileExists(atPath: browser.path) else { continue }
             let hosts = browser.appendingPathComponent("NativeMessagingHosts", isDirectory: true)
             try? fm.createDirectory(at: hosts, withIntermediateDirectories: true)
-            if (try? data.write(to: hosts.appendingPathComponent("\(BridgeConfig.hostName).json"), options: .atomic)) != nil {
+            do {
+                try data.write(to: hosts.appendingPathComponent("\(BridgeConfig.hostName).json"), options: .atomic)
                 written.append(dir)
+            } catch {
+                Log.bridge.error("menulis manifest ke \(dir, privacy: .public) gagal: \(error.localizedDescription, privacy: .public)")
             }
         }
         return written
@@ -301,7 +309,9 @@ final class Bridge: @unchecked Sendable {
                     c.nextSeq = first
                 }
                 while let next = c.pending.removeValue(forKey: c.nextSeq) {
-                    try? c.handle?.write(contentsOf: next)
+                    do { try c.handle?.write(contentsOf: next) } catch {
+                        Log.bridge.error("menulis potongan rekaman gagal: \(error.localizedDescription, privacy: .public)")
+                    }
                     c.bytes += next.count
                     c.nextSeq += 1
                 }
@@ -458,7 +468,12 @@ final class Bridge: @unchecked Sendable {
             guard let c = capture, c.requestID == requestID else { return nil }
             // Potongan yang belum tertulis (ada yang terlewat): tulis sesuai urutan.
             for seq in c.pending.keys.sorted() {
-                if let d = c.pending[seq] { try? c.handle?.write(contentsOf: d); c.bytes += d.count }
+                if let d = c.pending[seq] {
+                    do { try c.handle?.write(contentsOf: d) } catch {
+                        Log.bridge.error("menulis potongan terakhir gagal: \(error.localizedDescription, privacy: .public)")
+                    }
+                    c.bytes += d.count
+                }
             }
             c.pending = [:]
             try? c.handle?.close()

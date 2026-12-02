@@ -21,9 +21,28 @@ enum WhisperModelSpec {
     static let language = "id"
     /// Konteks awal untuk dekoder: mengarahkan ejaan baku, tanda baca, dan istilah Inggris yang
     /// lazim di rapat berbahasa Indonesia supaya tidak "diindonesiakan" atau salah eja.
-    static let initialPrompt = "Berikut transkrip rapat dalam bahasa Indonesia baku dengan tanda baca lengkap. "
+    static let basePrompt = "Berikut transkrip rapat dalam bahasa Indonesia baku dengan tanda baca lengkap. "
         + "Istilah teknis tetap dalam bahasa Inggris, misalnya meeting, deadline, update, deploy, "
         + "backend, frontend, database, server, testing, dan release."
+
+    /// Daftar nama/istilah buatan pengguna (Pengaturan → Transkrip), disimpan di UserDefaults.
+    static let vocabularyKey = "memoir.transcriptVocabulary"
+    /// Batas panjang daftar: prompt Whisper hanya muat ±224 token, sisanya terbuang percuma.
+    static let maxVocabularyCharacters = 300
+
+    static var initialPrompt: String {
+        prompt(vocabulary: Prefs.string(vocabularyKey) ?? "")
+    }
+
+    static func prompt(vocabulary: String) -> String {
+        let cleaned = vocabulary
+            .components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+        guard !cleaned.isEmpty else { return basePrompt }
+        return basePrompt + " Nama dan istilah yang sering disebut: " + String(cleaned.prefix(maxVocabularyCharacters)) + "."
+    }
 
     /// large-v3-turbo terkuantisasi 8-bit: hampir setara model penuh, lebih akurat daripada q5_0.
     static let model = ModelAsset(
@@ -95,7 +114,14 @@ enum WhisperEngine {
         }
         try Task.checkCancellation()
         // VAD bersifat tambahan: kalau gagal diunduh/dimuat, transkrip tetap jalan tanpa VAD.
-        let vadURL = try? await WhisperModelStore.shared.ensure(WhisperModelSpec.vad) { _ in }
+        var vadURL: URL?
+        do {
+            vadURL = try await WhisperModelStore.shared.ensure(WhisperModelSpec.vad) { _ in }
+        } catch where !Task.isCancelled {
+            Log.transcript.error("model VAD tidak tersedia, lanjut tanpa VAD: \(error.localizedDescription, privacy: .public)")
+        } catch {
+            // Dibatalkan: ditangani oleh checkCancellation di bawah.
+        }
         try Task.checkCancellation()
 
         onStage(.preparing)

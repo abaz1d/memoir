@@ -2,6 +2,76 @@ import AVFoundation
 import SwiftUI
 
 extension NotchView {
+    // MARK: - Pemilih mikrofon (Online)
+
+    /// Muncul saat mic Online menyala: dropdown pilih mikrofon, dan meter untuk melihat suaranya masuk.
+    var onlineMicRow: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Picker("", selection: Binding(
+                    get: { model.onlineMicID ?? "" },
+                    set: { model.onlineMicID = $0.isEmpty ? nil : $0 }
+                )) {
+                    Text(L10n.systemDefaultMic).tag("")
+                    ForEach(model.mics) { mic in
+                        Text(mic.name).tag(mic.id)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "mic").font(.system(size: 9))
+                    Text(model.onlineMicName)
+                        .font(.system(size: 10, weight: .medium))
+                        .lineLimit(1)
+                        .frame(maxWidth: 150, alignment: .leading)
+                    // Ruang untuk panah dropdown (digambar di luar label, lihat overlay di bawah).
+                    Color.clear.frame(width: 9, height: 1)
+                }
+                .foregroundColor(.white.opacity(0.8))
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(Capsule().fill(Color.white.opacity(0.1)))
+                .contentShape(Capsule())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .overlay(alignment: .trailing) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundColor(.white.opacity(0.7))
+                    .padding(.trailing, 8)
+                    .allowsHitTesting(false)
+            }
+            .help(L10n.onlineMicPickerHelp)
+
+            if model.micPermission == .authorized {
+                MicLevelMeter(meter: model.micPreviewLevel, active: model.isMicPreviewActive)
+                    .frame(maxWidth: .infinity)
+            } else if model.micPermission == .notDetermined {
+                Spacer(minLength: 0)
+                Button(L10n.enableButton) { model.requestMicPermissionForPreview() }
+                    .buttonStyle(.notch)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.85))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
+            } else {
+                Spacer(minLength: 0)
+                Button(L10n.openSettingsButton) { model.openMicPrivacySettings() }
+                    .buttonStyle(.notch)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.orange.opacity(0.9))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .surface(9)
+    }
+
     // MARK: - Pemilih mikrofon (Offline)
 
     var micPicker: some View {

@@ -20,6 +20,11 @@ let package = Package(
                     "-Xlinker", "-rpath", "-Xlinker", "@executable_path",
                 ])
             ]
+        ),
+        .testTarget(
+            name: "MemoirTests",
+            dependencies: ["Memoir"],
+            path: "Tests/MemoirTests"
         )
     ]
 )

@@ -11,10 +11,11 @@ Tab tetap terekam walau Anda pindah tab, pindah aplikasi, atau jendela Chrome te
 
 ## Pasang (sekali saja)
 
-1. Jalankan Memoir sekali (`./build.sh run`). Memoir mendaftarkan dirinya ke Chrome secara otomatis.
-2. Buka `chrome://extensions`, nyalakan **Developer mode**.
-3. **Load unpacked** → pilih folder `ChromeExtension` ini.
-4. Pin ikon Memoir (lingkaran merah) di toolbar.
+1. Jalankan Memoir sekali (buka `Memoir.app` atau `./build.sh run`). Memoir mendaftarkan dirinya ke Chrome secara otomatis.
+2. Jika menginstal dari `Memoir.dmg`, salin dulu folder `ChromeExtension` ke folder permanen (misalnya `Documents`) agar tidak hilang saat DMG di-eject.
+3. Buka `chrome://extensions`, nyalakan **Developer mode**.
+4. **Load unpacked** → pilih folder `ChromeExtension` tersebut.
+5. Pin ikon Memoir (lingkaran merah) di toolbar.
 
 Dalam ±30 detik ikon tidak lagi menampilkan tanda **!** abu-abu, artinya sudah tersambung.
 Kalau ingin langsung, klik tombol muat ulang (↻) ekstensi di `chrome://extensions`.

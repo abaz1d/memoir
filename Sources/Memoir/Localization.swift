@@ -16,6 +16,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
 
 extension Notification.Name {
     static let memoirLanguageChanged = Notification.Name("memoir.languageChanged")
+    static let memoirOpenSetupWizard = Notification.Name("memoir.openSetupWizard")
 }
 
 /// Katalog string terpusat untuk bahasa Indonesia & Inggris.
@@ -60,6 +61,7 @@ enum L10n {
 
     static var menuTogglePanel: String { tr(id: "Buka / Tutup Panel", en: "Show / Hide Panel") }
     static var menuOpenFolder: String { tr(id: "Buka Folder Rekaman", en: "Open Recordings Folder") }
+    static var menuSetupWizard: String { tr(id: "Panduan Pengaturan…", en: "Setup Wizard…") }
     static var menuQuit: String { tr(id: "Keluar dari Memoir", en: "Quit Memoir") }
 
     // MARK: - Mode & Opsi Umum
@@ -559,6 +561,49 @@ enum L10n {
     }
     static var transcriptModeAccurate: String { tr(id: "Akurat", en: "Accurate") }
     static var transcriptModeFast: String { tr(id: "Cepat", en: "Fast") }
+    static var systemDefaultMic: String { tr(id: "Default sistem", en: "System default") }
+    static var onlineMicPickerHelp: String {
+        tr(id: "Pilih mikrofon untuk rekaman Online", en: "Choose the microphone for Online recordings")
+    }
+    static var settingsMicGainTitle: String { tr(id: "Volume mic di hasil", en: "Mic level in result") }
+    static var settingsMicGainDetail: String {
+        tr(id: "Naikkan bila suaramu terlalu pelan dibanding suara meeting, turunkan bila terlalu keras. Rekaman Online berikutnya.",
+           en: "Raise it if your voice is too quiet next to the meeting audio, lower it if too loud. Applies to the next Online recording.")
+    }
+    static var settingsKeepMicStem: String { tr(id: "Simpan mic sebagai file terpisah", en: "Also save mic as a separate file") }
+    static var settingsKeepMicStemDetail: String {
+        tr(id: "Rekaman Online juga menghasilkan file (mic).m4a berisi suaramu saja, tanpa penguatan.",
+           en: "Online recordings also produce a (mic).m4a file with only your voice, without gain.")
+    }
+    static var settingsVocabTitle: String { tr(id: "Nama & istilah khusus", en: "Custom names & terms") }
+    static var settingsVocabDetail: String {
+        tr(id: "Nama orang atau istilah yang sering disebut, pisahkan dengan koma. Membantu ejaan di transkrip berikutnya.",
+           en: "Names or terms you often say, separated by commas. Improves spelling in the next transcript.")
+    }
+    static var settingsVocabPlaceholder: String { tr(id: "mis. Traspac, Svelte, Budi", en: "e.g. Traspac, Svelte, Budi") }
+    static var saveTitle: String { tr(id: "Simpan", en: "Save") }
+    static func recoveredRecordingsMessage(_ count: Int) -> String {
+        tr(id: "\(count) rekaman yang terputus dipulihkan ke folder rekaman.",
+           en: "\(count) interrupted recording(s) recovered into the recordings folder.")
+    }
+    static func diskLowWarning(gigabytes: Double) -> String {
+        let gb = String(format: "%.1f", gigabytes)
+        return tr(id: "Ruang disk tersisa \(gb) GB. Rekaman akan dihentikan otomatis bila hampir penuh.",
+                  en: "Only \(gb) GB of disk space left. Recording will stop automatically when it runs out.")
+    }
+    static var diskFullStoppedMessage: String {
+        tr(id: "Rekaman dihentikan otomatis karena ruang disk hampir habis.",
+           en: "Recording stopped automatically because disk space is almost full.")
+    }
+    static func diskTooLowToStartMessage(gigabytes: Double) -> String {
+        let gb = String(format: "%.1f", gigabytes)
+        return tr(id: "Ruang disk hanya \(gb) GB, terlalu sedikit untuk mulai merekam. Kosongkan ruang dulu.",
+                  en: "Only \(gb) GB of disk space, too little to start recording. Free up some space first.")
+    }
+    static var processingFallbackNote: String {
+        tr(id: "Penggabungan audio gagal, jadi file disimpan mentah (.mov). Lihat Console.app untuk detailnya.",
+           en: "Audio merge failed, so the file was saved raw (.mov). See Console.app for details.")
+    }
     static var settingsWhileRecordingSection: String {
         tr(id: "Saat merekam", en: "While Recording")
     }
@@ -817,5 +862,112 @@ enum L10n {
     }
     static func whisperRuntimeCode(_ rc: Int32) -> String {
         tr(id: "kode whisper \(rc)", en: "whisper code \(rc)")
+    }
+
+    // MARK: - Setup Wizard
+
+    static var settingsSetupTitle: String { tr(id: "Panduan pengaturan", en: "Setup wizard") }
+    static var settingsSetupDetail: String {
+        tr(id: "Atur ulang izin macOS atau pasang folder ekstensi Chrome.",
+           en: "Review macOS permissions or install the Chrome extension folder.")
+    }
+    static var settingsSetupButton: String { tr(id: "Buka", en: "Open") }
+
+    static var setupWindowTitle: String { tr(id: "Pengaturan Awal Memoir", en: "Memoir Setup") }
+    static func setupStepBadge(_ current: Int, _ total: Int) -> String {
+        tr(id: "Langkah \(current) dari \(total)", en: "Step \(current) of \(total)")
+    }
+    static var setupBack: String { tr(id: "Kembali", en: "Back") }
+    static var setupNext: String { tr(id: "Lanjut", en: "Next") }
+    static var setupSkip: String { tr(id: "Lewati", en: "Skip") }
+    static var setupDone: String { tr(id: "Mulai Pakai Memoir", en: "Start Using Memoir") }
+
+    static var setupPermTitle: String { tr(id: "Izin Sistem macOS", en: "macOS Permissions") }
+    static var setupPermSubtitle: String {
+        tr(id: "Berikan izin agar Memoir dapat merekam layar, audio sistem, dan mikrofon.",
+           en: "Allow Memoir to record your screen, system audio, and microphone.")
+    }
+    static var setupPermScreenTitle: String { tr(id: "Rekam Layar & Audio Sistem", en: "Screen & System Audio") }
+    static var setupPermScreenDesc: String {
+        tr(id: "Wajib untuk merekam layar, jendela, dan suara meeting.",
+           en: "Required to capture displays, windows, and meeting audio.")
+    }
+    static var setupPermMicTitle: String { tr(id: "Mikrofon", en: "Microphone") }
+    static var setupPermMicDesc: String {
+        tr(id: "Untuk merekam suara Anda saat meeting atau voice memo.",
+           en: "To record your voice during meetings or voice memos.")
+    }
+    static var setupPermCameraTitle: String { tr(id: "Kamera (Opsional)", en: "Camera (Optional)") }
+    static var setupPermCameraDesc: String {
+        tr(id: "Hanya dipakai fitur Cermin untuk cek kamera sebelum meeting.",
+           en: "Used only for the Mirror preview before joining a meeting.")
+    }
+    static var setupPermGranted: String { tr(id: "Diizinkan", en: "Allowed") }
+    static var setupPermAllow: String { tr(id: "Izinkan", en: "Allow") }
+    static var setupPermOpenSettings: String { tr(id: "Settings", en: "Settings") }
+    static var setupPermRestartHint: String {
+        tr(id: "Jika izin Rekam Layar baru diaktifkan di System Settings, buka ulang Memoir agar terdeteksi.",
+           en: "If you just enabled Screen Recording in System Settings, reopen Memoir for it to take effect.")
+    }
+
+    static var setupFolderTitle: String { tr(id: "Pasang Folder Ekstensi Chrome", en: "Install Chrome Extension Folder") }
+    static var setupFolderSubtitle: String {
+        tr(id: "Diperlukan hanya jika Anda ingin merekam 1 tab Chrome secara terpisah meski pindah tab.",
+           en: "Only needed if you want to record a single Chrome tab even when switching tabs.")
+    }
+    static var setupFolderLocationLabel: String { tr(id: "Lokasi folder ekstensi", en: "Extension folder location") }
+    static var setupFolderChange: String { tr(id: "Ganti Folder…", en: "Change Folder…") }
+    static var setupFolderPickerPrompt: String { tr(id: "Pilih Lokasi Folder", en: "Choose Location") }
+    static var setupFolderInstallNext: String { tr(id: "Salin Folder & Lanjut", en: "Copy Folder & Next") }
+    static var setupFolderSkip: String { tr(id: "Lewati (Tanpa Rekam Tab)", en: "Skip (No Tab Capture)") }
+    static var setupFolderSkipNote: String {
+        tr(id: "Jika dilewati, rekam Layar Penuh, Aplikasi, Jendela, Audio Mac, Voice Memo, dan Cermin tetap bisa dipakai.",
+           en: "If skipped, Full Screen, App, Window, Mac Audio, Voice Memo, and Mirror still work normally.")
+    }
+    static var setupFolderMissingSource: String {
+        tr(id: "Folder ChromeExtension tidak ditemukan di dalam bundle aplikasi.",
+           en: "ChromeExtension folder was not found inside the app bundle.")
+    }
+    static func setupFolderCopyFailed(_ detail: String) -> String {
+        tr(id: "Gagal menyalin folder: \(detail)", en: "Failed to copy folder: \(detail)")
+    }
+
+    static var setupLoadTitle: String { tr(id: "Muat Ekstensi di Chrome", en: "Load Extension in Chrome") }
+    static var setupLoadSubtitle: String {
+        tr(id: "Folder ekstensi sudah disalin. Tinggal muat sekali di halaman ekstensi Chrome:",
+           en: "Extension folder copied. Load it once on Chrome's extensions page:")
+    }
+    static var setupLoadStep1: String {
+        tr(id: "Buka halaman ekstensi Chrome lalu nyalakan Developer mode (pojok kanan atas).",
+           en: "Open Chrome's extensions page and turn on Developer mode (top right).")
+    }
+    static var setupLoadStep2: String {
+        tr(id: "Klik Load unpacked (pojok kiri atas), lalu pilih folder ChromeExtension tadi.",
+           en: "Click Load unpacked (top left), then select the ChromeExtension folder.")
+    }
+    static var setupLoadStep3: String {
+        tr(id: "Klik ikon puzzle di toolbar Chrome dan Pin Memoir Bridge agar mudah diakses.",
+           en: "Click the puzzle icon in Chrome's toolbar and Pin Memoir Bridge.")
+    }
+    static var setupCopyOpenChrome: String {
+        tr(id: "Salin chrome://extensions & Buka Browser", en: "Copy chrome://extensions & Open Browser")
+    }
+    static var setupCopiedChromeURL: String {
+        tr(id: "Disalin! Tekan Cmd+V di address bar", en: "Copied! Press Cmd+V in address bar")
+    }
+    static var setupCopyPath: String { tr(id: "Salin Path", en: "Copy Path") }
+    static var setupCopiedPath: String { tr(id: "Path Disalin", en: "Path Copied") }
+    static var setupShowInFinder: String { tr(id: "Buka di Finder", en: "Show in Finder") }
+    static var setupRecheckBridge: String { tr(id: "Cek Ulang", en: "Recheck") }
+    static var setupBridgeWaiting: String {
+        tr(id: "Menunggu sambungan dari ekstensi browser…", en: "Waiting for browser extension connection…")
+    }
+    static func setupBridgeConnected(_ browsers: String) -> String {
+        tr(id: "Terhubung ke \(browsers)! Rekam 1 tab siap dipakai.",
+           en: "Connected to \(browsers)! Single-tab capture is ready.")
+    }
+    static var setupLoadSkipNote: String {
+        tr(id: "Bisa diselesaikan nanti; fitur rekam 1 tab belum aktif sebelum ekstensi dimuat.",
+           en: "You can finish this later; single-tab capture stays inactive until loaded.")
     }
 }

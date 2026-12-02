@@ -36,6 +36,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var micWriterInputs: [AVAssetWriterInput] = []
     private let pauses = PauseTracker()
     private let audioMeter = CaptureAudioMeter()
+    /// UID mic pilihan untuk sumber `.video` / `.audio` (nil = default sistem). Diisi sebelum `start`.
+    var preferredMicUID: String?
     private var writer: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
     private var systemInput: AVAssetWriterInput?
@@ -102,6 +104,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         config.channelCount = 2
 
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mov)
+        // Fragmented: tiap ±5 detik ditulis utuh, jadi bila app crash / Mac mati, rekamannya tetap bisa dipulihkan.
+        writer.movieFragmentInterval = CMTime(seconds: 5, preferredTimescale: 600)
         switch source {
         case .video(let contentFilter, let pointSize, let scale, let includeMic):
             let (w, h) = Self.videoSize(for: pointSize, scale: scale)
@@ -119,7 +123,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             videoInput = video
             filter = contentFilter
             systemInput = Self.addAudioInput(to: writer, channels: 2, bitrate: 160_000)
-            micDevices = Self.defaultMicIfNeeded(includeMic)
+            micDevices = selectedMicIfNeeded(includeMic)
             waitForVideo = true
 
         case .audio(let contentFilter, let includeMic):
@@ -130,7 +134,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             videoInput = nil
             filter = contentFilter
             systemInput = Self.addAudioInput(to: writer, channels: 2, bitrate: 160_000)
-            micDevices = Self.defaultMicIfNeeded(includeMic)
+            micDevices = selectedMicIfNeeded(includeMic)
             waitForVideo = false
 
         case .microphones(let ids):
@@ -409,8 +413,11 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     // MARK: - Settings
 
-    private static func defaultMicIfNeeded(_ includeMic: Bool) -> [AVCaptureDevice] {
-        guard includeMic, let mic = AVCaptureDevice.default(for: .audio) else { return [] }
+    /// Mic untuk rekaman Online: `preferredMicUID` bila masih terhubung, kalau tidak default sistem.
+    private func selectedMicIfNeeded(_ includeMic: Bool) -> [AVCaptureDevice] {
+        guard includeMic else { return [] }
+        if let uid = preferredMicUID, let device = AVCaptureDevice(uniqueID: uid) { return [device] }
+        guard let mic = AVCaptureDevice.default(for: .audio) else { return [] }
         return [mic]
     }
 

@@ -723,7 +723,27 @@ extension RecorderModel {
 
     /// Mikrofon aktif pertama yang dipakai untuk pratinjau intensitas & pengaturan volume input.
     var targetPreviewMicID: String? {
-        selectedMicIDs.first { id in mics.contains { $0.id == id } } ?? mics.first?.id
+        if mode == .tab { return onlineMicEffectiveID }
+        return selectedMicIDs.first { id in mics.contains { $0.id == id } } ?? mics.first?.id
+    }
+
+    /// Mic Online yang benar-benar dipakai: pilihan pengguna bila masih terhubung, kalau tidak default sistem.
+    var onlineMicEffectiveID: String? {
+        if let id = onlineMicID, mics.contains(where: { $0.id == id }) { return id }
+        return mics.first(where: \.isDefault)?.id ?? mics.first?.id
+    }
+
+    var onlineMicName: String {
+        guard let id = onlineMicEffectiveID, let mic = mics.first(where: { $0.id == id }) else {
+            return L10n.systemDefaultMic
+        }
+        return mic.name
+    }
+
+    /// Perangkat mic untuk rekaman Online: pilihan pengguna bila ada, kalau tidak default sistem.
+    func onlineMicDevice() -> AVCaptureDevice? {
+        if let id = onlineMicID, let device = AVCaptureDevice(uniqueID: id) { return device }
+        return AVCaptureDevice.default(for: .audio)
     }
 
     /// Nama mikrofon yang sedang dipantau pada meter pratinjau Offline.
@@ -740,7 +760,7 @@ extension RecorderModel {
         let showingMicPanel = expanded
             && phase == .idle
             && !isStarting
-            && mode == .voiceMemo
+            && (mode == .voiceMemo || (mode == .tab && onlineMic))
             && !showingLibrary
             && !showingSettings
             && !showingMirror

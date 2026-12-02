@@ -19,13 +19,16 @@ enum MemoirMain {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = RecorderModel()
     private var notch: NotchController?
+    private var setupWizard: SetupWizardController?
     private var statusItem: NSStatusItem?
     private var togglePanelItem: NSMenuItem?
     private var openFolderItem: NSMenuItem?
+    private var setupWizardItem: NSMenuItem?
     private var quitItem: NSMenuItem?
     private var menuBarSub: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        model.recoverInterruptedRecordings()
         notch = NotchController(model: model)
         syncStatusItem(show: model.showMenuBarIcon)
         menuBarSub = model.$showMenuBarIcon
@@ -36,6 +39,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         NotificationCenter.default.addObserver(forName: .memoirLanguageChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.updateMenuTitles() }
+        }
+        NotificationCenter.default.addObserver(forName: .memoirOpenSetupWizard, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.openSetupWizard() }
+        }
+        if !Prefs.bool(SetupWizardController.completedKey) {
+            openSetupWizard()
         }
     }
 
@@ -54,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem = nil
             togglePanelItem = nil
             openFolderItem = nil
+            setupWizardItem = nil
             quitItem = nil
         }
     }
@@ -74,11 +84,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggle.target = self
         let folder = menu.addItem(withTitle: L10n.menuOpenFolder, action: #selector(openFolder), keyEquivalent: "o")
         folder.target = self
+        let setup = menu.addItem(withTitle: L10n.menuSetupWizard, action: #selector(openSetupWizard), keyEquivalent: "")
+        setup.target = self
         menu.addItem(.separator())
         let quitItem = menu.addItem(withTitle: L10n.menuQuit, action: #selector(quit), keyEquivalent: "q")
         quitItem.target = self
         self.togglePanelItem = toggle
         self.openFolderItem = folder
+        self.setupWizardItem = setup
         self.quitItem = quitItem
         item.menu = menu
         statusItem = item
@@ -87,10 +100,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateMenuTitles() {
         togglePanelItem?.title = L10n.menuTogglePanel
         openFolderItem?.title = L10n.menuOpenFolder
+        setupWizardItem?.title = L10n.menuSetupWizard
         quitItem?.title = L10n.menuQuit
     }
 
     @objc private func togglePanel() { notch?.toggleExpanded() }
     @objc private func openFolder() { model.openFolder() }
+    @objc private func openSetupWizard() {
+        if setupWizard == nil { setupWizard = SetupWizardController(model: model) }
+        setupWizard?.show()
+    }
     @objc private func quit() { NSApp.terminate(nil) }
 }

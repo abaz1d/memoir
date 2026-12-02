@@ -38,8 +38,10 @@ enum MarkerStore {
             try? FileManager.default.removeItem(at: target)
             return
         }
-        if let data = try? JSONEncoder().encode(markers.sorted { $0.time < $1.time }) {
-            try? data.write(to: target, options: .atomic)
+        do {
+            try JSONEncoder().encode(markers.sorted { $0.time < $1.time }).write(to: target, options: .atomic)
+        } catch {
+            Log.capture.error("menyimpan penanda gagal: \(error.localizedDescription, privacy: .public)")
         }
     }
 
