@@ -214,11 +214,40 @@ enum L10n {
     static func waitingInBrowser(_ browser: String) -> String {
         tr(id: "Menunggu Anda di \(browser)", en: "Waiting for you in \(browser)")
     }
-    static var clickIconPrefix: String { tr(id: "Klik ikon", en: "Click the") }
-    static func memoirInToolbar(_ browser: String) -> String {
-        tr(id: "Memoir di toolbar \(browser)", en: "Memoir icon in \(browser)'s toolbar")
+    static func waitingClickIcon(_ browser: String) -> String {
+        tr(id: "Klik ikon ini di toolbar \(browser). Rekaman langsung mulai.",
+           en: "Click this icon in \(browser)'s toolbar. Recording starts right away.")
     }
-    static var pressRecordStep: String { tr(id: "Tekan Rekam", en: "Press Record") }
+    static var guideClickHere: String { tr(id: "Klik ikon ini", en: "Click this icon") }
+    static var guideClickHereDetail: String {
+        tr(id: "Rekaman tab ini langsung mulai.", en: "Recording this tab starts right away.")
+    }
+    static var guideOrPress: String { tr(id: "atau tekan", en: "or press") }
+    static func guidePress(_ shortcut: String) -> String { tr(id: "Tekan \(shortcut)", en: "Press \(shortcut)") }
+    static var guideOpenPuzzle: String { tr(id: "Klik ikon puzzle", en: "Click the puzzle icon") }
+    static var guidePuzzleDetail: String {
+        tr(id: "Ikon Memoir belum terlihat di toolbar. Puzzle-nya ada di bagian yang disorot.",
+           en: "The Memoir icon isn't visible in the toolbar. The puzzle is in the highlighted area.")
+    }
+    static var guidePickMemoir: String { tr(id: "Pilih Memoir Bridge", en: "Choose Memoir Bridge") }
+    static var guidePickMemoirDetail: String {
+        tr(id: "Rekaman langsung mulai. Klik pin di sebelahnya supaya lain kali ikonnya langsung terlihat.",
+           en: "Recording starts right away. Click the pin next to it to keep the icon visible next time.")
+    }
+    static var guideToolbarHidden: String { tr(id: "Toolbar sedang tersembunyi", en: "The toolbar is hidden") }
+    static var guideToolbarHiddenDetail: String {
+        tr(id: "Dekatkan kursor ke tepi atas layar untuk memunculkan toolbar, lalu klik ikon Memoir.",
+           en: "Move the pointer to the top edge of the screen to reveal the toolbar, then click the Memoir icon.")
+    }
+    static var guideClickPink: String { tr(id: "Klik ikon merah muda", en: "Click the pink icon") }
+    static var guideClickPinkDetail: String {
+        tr(id: "Itu ikon Memoir di toolbar. Tidak terlihat? Buka ikon puzzle, lalu pilih Memoir Bridge.",
+           en: "That's Memoir in the toolbar. Can't see it? Open the puzzle icon, then choose Memoir Bridge.")
+    }
+    static var guideOrClickPink: String {
+        tr(id: "Atau klik ikon merah muda di toolbar. Tidak terlihat? Buka ikon puzzle, lalu pilih Memoir Bridge.",
+           en: "Or click the pink icon in the toolbar. Can't see it? Open the puzzle icon, then choose Memoir Bridge.")
+    }
 
     static var mutedSpeechCollapsed: String { tr(id: "Mic mute", en: "Mic muted") }
     static var mutedSpeechBanner: String {
@@ -580,7 +609,7 @@ enum L10n {
         tr(id: "Nama orang atau istilah yang sering disebut, pisahkan dengan koma. Membantu ejaan di transkrip berikutnya.",
            en: "Names or terms you often say, separated by commas. Improves spelling in the next transcript.")
     }
-    static var settingsVocabPlaceholder: String { tr(id: "mis. Traspac, Svelte, Budi", en: "e.g. Traspac, Svelte, Budi") }
+    static var settingsVocabPlaceholder: String { tr(id: "mis. Acme, Docker, Budi", en: "e.g. Acme, Docker, Budi") }
     static var saveTitle: String { tr(id: "Simpan", en: "Save") }
     static func recoveredRecordingsMessage(_ count: Int) -> String {
         tr(id: "\(count) rekaman yang terputus dipulihkan ke folder rekaman.",

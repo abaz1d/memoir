@@ -20,14 +20,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = RecorderModel()
     private var notch: NotchController?
     private var setupWizard: SetupWizardController?
+    private var settingsWindow: SettingsWindowController?
     private var statusItem: NSStatusItem?
     private var togglePanelItem: NSMenuItem?
     private var openFolderItem: NSMenuItem?
+    private var settingsItem: NSMenuItem?
     private var setupWizardItem: NSMenuItem?
     private var quitItem: NSMenuItem?
     private var menuBarSub: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        BackgroundCursor.enable()
         model.recoverInterruptedRecordings()
         notch = NotchController(model: model)
         syncStatusItem(show: model.showMenuBarIcon)

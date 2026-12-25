@@ -33,14 +33,17 @@ final class MirrorCamera: @unchecked Sendable {
             if session.isRunning { session.stopRunning() }
             guard isTokenCurrent(token) else { return }
 
+            // Kamera pilihan sama dengan bubble; kembali ke kamera bawaan bila sudah tidak terhubung.
+            let wanted = Prefs.string("memoir.bubble.camera").flatMap { AVCaptureDevice(uniqueID: $0) } ?? Self.frontCamera()
             let hasConnectedInput = session.inputs.contains {
-                ($0 as? AVCaptureDeviceInput)?.device.isConnected == true
+                guard let device = ($0 as? AVCaptureDeviceInput)?.device else { return false }
+                return device.isConnected && device.uniqueID == wanted?.uniqueID
             }
             if !hasConnectedInput {
                 session.beginConfiguration()
                 session.inputs.forEach { session.removeInput($0) }
                 session.sessionPreset = session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .medium
-                if let device = Self.frontCamera(),
+                if let device = wanted,
                    let input = try? AVCaptureDeviceInput(device: device),
                    session.canAddInput(input) {
                     session.addInput(input)
@@ -159,31 +162,25 @@ private struct MirrorPreview: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
-/// Panel Cermin di notch: pratinjau kamera depan untuk cek penampilan sebelum meeting.
+/// Halaman Kamera: cermin untuk cek penampilan di kiri, bubble kamera di kanan.
 struct MirrorPanel: View {
     @ObservedObject var model: RecorderModel
+    @ObservedObject private var bubble = CameraBubbleController.shared
+    @State private var cameras: [AVCaptureDevice] = []
     @State private var status = AVCaptureDevice.authorizationStatus(for: .video)
     @State private var sessionBox: MirrorCamera.SessionBox?
     @State private var sessionToken = 0
     @State private var noCamera = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                PanelBackButton { model.showingMirror = false }
-                Text(L10n.mirrorTitle).font(.system(size: 14, weight: .semibold))
-                Spacer(minLength: 0)
-            }
-            .frame(height: 24)
-
+        HStack(spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05))
+                Color.white.opacity(0.085)
                 if status == .authorized, let box = sessionBox {
                     MirrorPreview(session: box.session) {
                         MirrorCamera.shared.beginRunning(token: sessionToken)
                     }
                     .id(sessionToken)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
                     .transition(.opacity)
                 } else if status == .authorized {
                     if noCamera {
@@ -207,10 +204,24 @@ struct MirrorPanel: View {
                     }
                 }
             }
-            .frame(height: 300)
+            .frame(width: 312, height: 232)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .animation(.easeOut(duration: 0.25), value: sessionBox != nil)
+
+            VStack(spacing: 8) {
+                cameraMenu
+                bubbleCard
+                CapsuleSegment(options: BubbleShape.allCases, selection: $bubble.shape) {
+                    $0 == .circle ? L10n.bubbleShapeCircle : L10n.bubbleShapeRounded
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 232)
         }
-        .onAppear { startIfAllowed() }
+        .onAppear {
+            cameras = BubbleCamera.availableCameras()
+            startIfAllowed()
+        }
         .onChange(of: model.showingMirror) { _, showing in
             if !showing { sessionBox = nil }
         }
@@ -218,6 +229,67 @@ struct MirrorPanel: View {
             sessionBox = nil
             MirrorCamera.shared.stop(token: sessionToken)
         }
+    }
+
+    private var cameraName: String {
+        cameras.first { $0.uniqueID == bubble.cameraID }?.localizedName
+            ?? MirrorCamera.frontCamera()?.localizedName ?? L10n.mirrorNoCamera
+    }
+
+    /// Satu pilihan kamera untuk cermin dan bubble.
+    private var cameraMenu: some View {
+        Menu {
+            ForEach(cameras, id: \.uniqueID) { camera in
+                Button(camera.localizedName) {
+                    bubble.cameraID = camera.uniqueID
+                    startIfAllowed()
+                }
+            }
+        } label: {
+            Text(cameraName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .padding(.leading, 16).padding(.trailing, 36)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 48)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.085)))
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .hoverCursor(.pointer)
+        .overlay(alignment: .trailing) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundColor(.white.opacity(0.8))
+                .padding(.trailing, 16)
+                .allowsHitTesting(false)
+        }
+        .tip(L10n.bubbleCameraMenu)
+    }
+
+    private var bubbleCard: some View {
+        Button { bubble.toggle() } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Image(systemName: "web.camera").font(.system(size: 18, weight: .medium))
+                Spacer(minLength: 8)
+                Text(L10n.bubbleTitle).font(.system(size: 13, weight: .semibold))
+                Text(bubble.isVisible ? L10n.bubbleOnHint : L10n.bubbleOffHint)
+                    .font(.system(size: 11))
+                    .opacity(0.7)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(15)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .choiceCard(selected: bubble.isVisible, radius: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.notch)
+        .accessibilityAddTraits(bubble.isVisible ? .isSelected : [])
+        .tip(L10n.bubbleHelp)
     }
 
     private func startIfAllowed() {
@@ -259,24 +331,5 @@ struct MirrorPanel: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.notch)
-    }
-}
-
-/// Tombol kembali kecil di kiri judul panel (Rekaman, Pengaturan, Cermin).
-struct PanelBackButton: View {
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "chevron.left")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(.white.opacity(0.8))
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(Color.white.opacity(0.1)))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.notch)
-        .accessibilityLabel(L10n.backTitle)
-        .help(L10n.backTitle)
     }
 }

@@ -25,17 +25,19 @@ final class SetupWizardController: NSObject, NSWindowDelegate {
         }
 
         let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 540, height: 460),
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 604),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         win.title = L10n.setupWindowTitle
+        win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
+        win.animationBehavior = .documentWindow
         win.isMovableByWindowBackground = true
         win.isReleasedWhenClosed = false
         win.appearance = NSAppearance(named: .darkAqua)
-        win.backgroundColor = NSColor(red: 0.047, green: 0.047, blue: 0.055, alpha: 1)
+        win.backgroundColor = NSColor(white: 0.1, alpha: 1)
         win.level = .floating
         win.delegate = self
         win.contentView = NSHostingView(
@@ -48,12 +50,15 @@ final class SetupWizardController: NSObject, NSWindowDelegate {
         win.center()
         self.window = win
         win.makeKeyAndOrderFront(nil)
+        win.makeFirstResponder(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func finish() {
         Prefs.set(Self.completedKey, true)
         window?.close()
+        // Tunjukkan tempat Memoir tinggal.
+        if !model.expanded { model.onToggleNotch?() }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -85,24 +90,55 @@ private struct SetupWizardView: View {
     @State private var copiedFolderPath = false
     @State private var connectedBrowsers: [String] = []
 
+    /// Notch turun saat jendela dibuka.
+    @State private var arrived = false
+    @State private var forward = true
+    /// Senang sebentar tiap ada yang berhasil.
+    @State private var cheering = false
+    @State private var doubting = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            header
-            Group {
+        VStack(spacing: 0) {
+            stage
+            VStack(spacing: 0) {
+                VStack(spacing: 5) {
+                    Text(stepTitle).font(.system(size: 21, weight: .bold))
+                    Text(stepSubtitle)
+                        .font(.system(size: 13))
+                        .foregroundColor(.white.opacity(0.68))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 440)
+                }
+                .padding(.top, 18).padding(.bottom, 18)
                 switch step {
                 case .permissions: permissionsStep
                 case .folder: folderStep
                 case .loadExtension: loadExtensionStep
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .id(step)
+            .transition(.asymmetric(
+                insertion: .modifier(active: StepShift(x: reduceMotion ? 0 : (forward ? 46 : -46), amount: 1),
+                                     identity: StepShift(x: 0, amount: 0)),
+                removal: .opacity.animation(.easeOut(duration: 0.1))))
             footer
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 36)
-        .padding(.bottom, 20)
-        .frame(width: 540, height: 460)
+        .padding(.horizontal, 28)
+        .padding(.bottom, 22)
+        .frame(width: 600, height: 604)
         .foregroundColor(.white)
+        .ignoresSafeArea()
+        .environment(\.colorScheme, .dark)
+        .focusEffectDisabled()
+        .onAppear {
+            withAnimation(.spring(response: 0.6, dampingFraction: 0.68).delay(0.15)) { arrived = true }
+        }
+        .onChange(of: successCount) { old, new in
+            if new > old { cheer() }
+        }
         .task(id: step) {
             while !Task.isCancelled {
                 refreshLiveState()
@@ -111,31 +147,58 @@ private struct SetupWizardView: View {
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            if let icon = NSApp.applicationIconImage {
-                Image(nsImage: icon)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 38, height: 38)
+    // MARK: - Panggung: notch yang menemani
+
+    private var stage: some View {
+        ZStack(alignment: .top) {
+            SetupGlow()
+                .frame(width: 330, height: 120)
+                .offset(y: 26)
+                .opacity(arrived ? 1 : 0)
+            NotchShape(topRadius: 16, bottomRadius: arrived ? 34 : 10)
+                .fill(Color.black)
+                .frame(width: arrived ? 244 : 150, height: arrived ? 112 : 0)
+            if arrived {
+                NotchFaceView(mood: mood, asleep: false)
+                    .frame(width: 150, height: 66)
+                    .padding(.top, 27)
+                    .animation(.spring(response: 0.34, dampingFraction: 0.62), value: mood)
+                    .transition(.opacity.combined(with: .scale(scale: 0.7, anchor: .top)))
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(stepTitle)
-                    .font(.system(size: 16, weight: .semibold))
-                Text(stepSubtitle)
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.6))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            Text(L10n.setupStepBadge(step.rawValue, Step.allCases.count))
-                .font(.system(size: 10, weight: .medium))
-                .foregroundColor(.white.opacity(0.65))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(Color.white.opacity(0.08)))
-                .hairline(Capsule())
         }
+        .frame(maxWidth: .infinity)
+        .frame(height: 118, alignment: .top)
+    }
+
+    private var mood: NotchMood {
+        if copyError != nil && step == .folder { return .worried }
+        if cheering { return .happy }
+        if doubting { return .worried }
+        switch step {
+        case .permissions: return grantedCount == 3 ? .happy : .calm
+        case .folder: return .calm
+        case .loadExtension: return connectedBrowsers.isEmpty ? .calm : .happy
+        }
+    }
+
+    private var grantedCount: Int {
+        [screenGranted, micStatus == .authorized, cameraStatus == .authorized].filter { $0 }.count
+    }
+
+    private var successCount: Int { grantedCount + (connectedBrowsers.isEmpty ? 0 : 1) }
+
+    private func cheer() {
+        cheering = true
+        Task {
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            cheering = false
+        }
+    }
+
+    private func go(to next: Step) {
+        forward = next.rawValue > step.rawValue
+        doubting = false
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.84)) { step = next }
     }
 
     private var stepTitle: String {
@@ -154,291 +217,213 @@ private struct SetupWizardView: View {
         }
     }
 
-    // MARK: - Step 1: Izin macOS
+    // MARK: - Langkah 1: izin macOS
 
     private var permissionsStep: some View {
         VStack(alignment: .leading, spacing: 10) {
-            permissionRow(
-                icon: "display",
-                title: L10n.setupPermScreenTitle,
-                detail: L10n.setupPermScreenDesc,
-                granted: screenGranted,
-                buttonTitle: L10n.setupPermAllow,
-                secondarySettings: { openPrivacy("Privacy_ScreenCapture") }
-            ) {
-                _ = CGRequestScreenCaptureAccess()
-                openPrivacy("Privacy_ScreenCapture")
-            }
-
-            permissionRow(
-                icon: "mic.fill",
-                title: L10n.setupPermMicTitle,
-                detail: L10n.setupPermMicDesc,
-                granted: micStatus == .authorized,
-                buttonTitle: micStatus == .notDetermined ? L10n.setupPermAllow : L10n.setupPermOpenSettings
-            ) {
-                if micStatus == .notDetermined {
-                    Task {
-                        _ = await AVCaptureDevice.requestAccess(for: .audio)
-                        refreshLiveState()
+            SettingsGroup {
+                permissionRow(icon: "display", title: L10n.setupPermScreenTitle, detail: L10n.setupPermScreenDesc,
+                              granted: screenGranted, buttonTitle: L10n.setupPermAllow) {
+                    _ = CGRequestScreenCaptureAccess()
+                    openPrivacy("Privacy_ScreenCapture")
+                }
+                SettingsLine()
+                permissionRow(icon: "mic", title: L10n.setupPermMicTitle, detail: L10n.setupPermMicDesc,
+                              granted: micStatus == .authorized,
+                              buttonTitle: micStatus == .notDetermined ? L10n.setupPermAllow : L10n.setupPermOpenSettings) {
+                    if micStatus == .notDetermined {
+                        Task {
+                            _ = await AVCaptureDevice.requestAccess(for: .audio)
+                            refreshLiveState()
+                        }
+                    } else {
+                        model.openMicPrivacySettings()
                     }
-                } else {
-                    model.openMicPrivacySettings()
+                }
+                SettingsLine()
+                permissionRow(icon: "camera", title: L10n.setupPermCameraTitle, detail: L10n.setupPermCameraDesc,
+                              granted: cameraStatus == .authorized,
+                              buttonTitle: cameraStatus == .notDetermined ? L10n.setupPermAllow : L10n.setupPermOpenSettings) {
+                    if cameraStatus == .notDetermined {
+                        Task {
+                            _ = await AVCaptureDevice.requestAccess(for: .video)
+                            refreshLiveState()
+                        }
+                    } else {
+                        openPrivacy("Privacy_Camera")
+                    }
                 }
             }
-
-            permissionRow(
-                icon: "camera.fill",
-                title: L10n.setupPermCameraTitle,
-                detail: L10n.setupPermCameraDesc,
-                granted: cameraStatus == .authorized,
-                buttonTitle: cameraStatus == .notDetermined ? L10n.setupPermAllow : L10n.setupPermOpenSettings
-            ) {
-                if cameraStatus == .notDetermined {
-                    Task {
-                        _ = await AVCaptureDevice.requestAccess(for: .video)
-                        refreshLiveState()
-                    }
-                } else {
-                    openPrivacy("Privacy_Camera")
-                }
-            }
-
-            if !screenGranted {
-                Text(L10n.setupPermRestartHint)
-                    .font(.system(size: 10))
-                    .foregroundColor(.white.opacity(0.45))
-                    .padding(.top, 2)
-            }
+            if !screenGranted { note(L10n.setupPermRestartHint) }
         }
     }
 
-    private func permissionRow(
-        icon: String,
-        title: String,
-        detail: String,
-        granted: Bool,
-        buttonTitle: String,
-        secondarySettings: (() -> Void)? = nil,
-        action: @escaping () -> Void
-    ) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 14))
-                .foregroundColor(granted ? .green : .white.opacity(0.8))
-                .frame(width: 28, height: 28)
-                .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.08)))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 12, weight: .semibold))
-                Text(detail)
-                    .font(.system(size: 10))
-                    .foregroundColor(.white.opacity(0.55))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 8)
-
-            if granted {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark.circle.fill")
-                    Text(L10n.setupPermGranted)
-                }
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.green)
-            } else {
-                HStack(spacing: 6) {
-                    if let secondarySettings {
-                        secondaryButton(L10n.setupPermOpenSettings, action: secondarySettings)
-                    }
-                    secondaryButton(buttonTitle, action: action)
+    private func permissionRow(icon: String, title: String, detail: String, granted: Bool, buttonTitle: String,
+                               action: @escaping () -> Void) -> some View {
+        SettingRow(icon: icon, title: title, detail: detail) {
+            ZStack(alignment: .trailing) {
+                if granted {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.black)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.white))
+                        .transition(.scale(scale: 0.2).combined(with: .opacity))
+                        .accessibilityLabel(L10n.setupPermGranted)
+                } else {
+                    PanelPill(title: buttonTitle, height: 32, action: action)
+                        .transition(.opacity)
                 }
             }
+            .animation(.spring(response: 0.4, dampingFraction: 0.55), value: granted)
         }
-        .padding(12)
-        .surface(9)
     }
 
-    // MARK: - Step 2: Salin Folder Ekstensi
+    // MARK: - Langkah 2: salin folder ekstensi
 
     private var folderStep: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(L10n.setupFolderLocationLabel.uppercased())
-                    .sectionHeaderStyle()
-
-                HStack(spacing: 8) {
-                    Image(systemName: "folder.fill")
-                        .font(.system(size: 13))
-                        .foregroundColor(.white.opacity(0.8))
-                    Text(RecorderModel.displayPath(extensionTargetURL.path))
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.88))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: 8)
-                    secondaryButton(L10n.setupFolderChange, icon: "folder", action: chooseFolder)
+        VStack(alignment: .leading, spacing: 10) {
+            SettingsGroup {
+                SettingRow(icon: "folder", title: L10n.setupFolderLocationLabel,
+                           detail: RecorderModel.displayPath(extensionTargetURL.path)) {
+                    PanelPill(title: L10n.setupFolderChange, height: 32, action: chooseFolder)
                 }
-                .padding(11)
-                .surface(9)
             }
-
             if let copyError {
-                Text(copyError)
-                    .font(.system(size: 11))
-                    .foregroundColor(.red.opacity(0.95))
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12))
+                    Text(copyError).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundColor(Color(red: 1, green: 0.55, blue: 0.52))
+                .padding(.horizontal, 6)
+                .transition(.opacity)
             }
-
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.45))
-                    .padding(.top, 1)
-                Text(L10n.setupFolderSkipNote)
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.55))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .surface(9, fill: 0.03)
+            note(L10n.setupFolderSkipNote)
         }
+        .animation(.easeOut(duration: 0.18), value: copyError)
     }
 
-    // MARK: - Step 3: Load Unpacked & Status Live
+    // MARK: - Langkah 3: muat ekstensi & status langsung
 
     private var loadExtensionStep: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            VStack(alignment: .leading, spacing: 7) {
-                stepNumberRow(1, text: L10n.setupLoadStep1)
-                stepNumberRow(2, text: L10n.setupLoadStep2)
-                stepNumberRow(3, text: L10n.setupLoadStep3)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .surface(9)
-
-            HStack(spacing: 8) {
-                secondaryButton(
-                    copiedChromeURL ? L10n.setupCopiedChromeURL : L10n.setupCopyOpenChrome,
-                    icon: copiedChromeURL ? "checkmark" : "safari",
-                    action: copyChromeURLAndOpenBrowser
-                )
-                secondaryButton(
-                    copiedFolderPath ? L10n.setupCopiedPath : L10n.setupCopyPath,
-                    icon: copiedFolderPath ? "checkmark" : "doc.on.doc",
-                    action: copyFolderPath
-                )
-                secondaryButton(L10n.setupShowInFinder, icon: "folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([extensionTargetURL])
+        let connected = !connectedBrowsers.isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
+            SettingsGroup {
+                VStack(alignment: .leading, spacing: 12) {
+                    instruction(1, L10n.setupLoadStep1)
+                    instruction(2, L10n.setupLoadStep2)
+                    instruction(3, L10n.setupLoadStep3)
+                    HStack(spacing: 7) {
+                        PanelPill(title: copiedChromeURL ? L10n.setupCopiedChromeURL : L10n.setupCopyOpenChrome,
+                                  icon: copiedChromeURL ? "checkmark" : "safari", on: copiedChromeURL, height: 32,
+                                  action: copyChromeURLAndOpenBrowser)
+                        PanelPill(title: copiedFolderPath ? L10n.setupCopiedPath : L10n.setupCopyPath,
+                                  icon: copiedFolderPath ? "checkmark" : "doc.on.doc", on: copiedFolderPath, height: 32,
+                                  action: copyFolderPath)
+                        RoundIconButton(icon: "folder", label: L10n.setupShowInFinder, size: 32) {
+                            NSWorkspace.shared.activateFileViewerSelecting([extensionTargetURL])
+                        }
+                    }
+                    .padding(.top, 2)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 14)
             }
-
-            HStack(spacing: 10) {
-                let connected = !connectedBrowsers.isEmpty
-                Circle()
-                    .fill(connected ? Color.green : Color.orange)
-                    .frame(width: 8, height: 8)
-                Text(connected
-                     ? L10n.setupBridgeConnected(connectedBrowsers.joined(separator: ", "))
-                     : L10n.setupBridgeWaiting)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(connected ? .green : .white.opacity(0.75))
+            HStack(spacing: 11) {
+                ZStack {
+                    if connected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(.black)
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(Color.white))
+                            .transition(.scale(scale: 0.2).combined(with: .opacity))
+                    } else {
+                        ProgressView().controlSize(.small).transition(.opacity)
+                    }
+                }
+                .frame(width: 24, height: 24)
+                Text(connected ? L10n.setupBridgeConnected(connectedBrowsers.joined(separator: ", ")) : L10n.setupBridgeWaiting)
+                    .font(.system(size: 13, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
                 if !connected {
-                    secondaryButton(L10n.setupRecheckBridge, icon: "arrow.clockwise") {
+                    PanelPill(title: L10n.setupRecheckBridge, height: 32) {
                         model.reconnectBridge()
                         refreshLiveState()
                     }
                 }
             }
-            .padding(11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .surface(9)
-
-            if connectedBrowsers.isEmpty {
-                Text(L10n.setupLoadSkipNote)
-                    .font(.system(size: 10))
-                    .foregroundColor(.white.opacity(0.45))
-            }
+            .padding(.horizontal, 15)
+            .frame(minHeight: 52)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(connected ? 0.13 : 0.06)))
+            .animation(.spring(response: 0.4, dampingFraction: 0.6), value: connected)
+            if !connected { note(L10n.setupLoadSkipNote) }
         }
     }
 
-    private func stepNumberRow(_ number: Int, text: String) -> some View {
-        HStack(alignment: .top, spacing: 9) {
+    private func instruction(_ number: Int, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 11) {
             Text("\(number)")
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 11, weight: .bold))
                 .foregroundColor(.black)
-                .frame(width: 17, height: 17)
-                .background(Circle().fill(Color.white.opacity(0.88)))
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(Color.white.opacity(0.92)))
             Text(text)
-                .font(.system(size: 11))
-                .foregroundColor(.white.opacity(0.82))
+                .font(.system(size: 13))
+                .foregroundColor(.white.opacity(0.9))
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
         }
     }
 
-    // MARK: - Footer Navigation
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundColor(.white.opacity(0.62))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 6)
+    }
+
+    // MARK: - Navigasi
 
     private var footer: some View {
-        HStack {
+        HStack(spacing: 8) {
             if step != .permissions {
-                secondaryButton(L10n.setupBack) {
-                    step = Step(rawValue: step.rawValue - 1) ?? .permissions
+                RoundIconButton(icon: "chevron.left", label: L10n.setupBack, size: 38) {
+                    go(to: Step(rawValue: step.rawValue - 1) ?? .permissions)
+                }
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+            HStack(spacing: 6) {
+                ForEach(Step.allCases, id: \.self) { item in
+                    Capsule()
+                        .fill(Color.white.opacity(item.rawValue <= step.rawValue ? 0.95 : 0.2))
+                        .frame(width: item == step ? 26 : 8, height: 8)
                 }
             }
+            .padding(.leading, 4)
+            .accessibilityElement()
+            .accessibilityLabel(L10n.setupStepBadge(step.rawValue, Step.allCases.count))
             Spacer()
             switch step {
             case .permissions:
-                primaryButton(L10n.setupNext) {
-                    step = .folder
-                }
+                PanelPill(title: L10n.setupNext, on: true, height: 38) { go(to: .folder) }
             case .folder:
-                secondaryButton(L10n.setupFolderSkip, action: onFinish)
-                primaryButton(L10n.setupFolderInstallNext, action: installExtensionFolderAndContinue)
+                skipButton(L10n.setupFolderSkip)
+                PanelPill(title: L10n.setupFolderInstallNext, on: true, height: 38, action: installExtensionFolderAndContinue)
             case .loadExtension:
-                if connectedBrowsers.isEmpty {
-                    secondaryButton(L10n.setupSkip, action: onFinish)
-                }
-                primaryButton(L10n.setupDone, action: onFinish)
+                if connectedBrowsers.isEmpty { skipButton(L10n.setupSkip) }
+                PanelPill(title: L10n.setupDone, on: true, height: 38, action: onFinish)
             }
         }
+        .frame(height: 38)
     }
 
-    // MARK: - Button Helpers
-
-    private func secondaryButton(_ title: String, icon: String? = nil, action: @escaping () -> Void) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return Button(action: action) {
-            HStack(spacing: 5) {
-                if let icon {
-                    Image(systemName: icon).font(.system(size: 10, weight: .semibold))
-                }
-                Text(title).font(.system(size: 11, weight: .medium))
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(shape.fill(Color.white.opacity(0.11)))
-            .hairline(shape)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.notch)
-    }
-
-    private func primaryButton(_ title: String, action: @escaping () -> Void) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        return Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(.black)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(shape.fill(Color.white))
-                .sheen(shape)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.notch)
+    private func skipButton(_ title: String) -> some View {
+        PanelPill(title: title, height: 38, action: onFinish)
+            .onHover { doubting = $0 }
     }
 
     // MARK: - Actions & Helpers
@@ -501,7 +486,8 @@ private struct SetupWizardView: View {
             Prefs.set(SetupWizardController.extensionDirKey, target.path)
             copyError = nil
             model.reconnectBridge()
-            step = .loadExtension
+            cheer()
+            go(to: .loadExtension)
         } catch {
             copyError = L10n.setupFolderCopyFailed(error.localizedDescription)
         }
@@ -547,5 +533,37 @@ private struct SetupWizardView: View {
             URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("ChromeExtension", isDirectory: true),
         ].compactMap { $0 }
         return candidates.first { fm.fileExists(atPath: $0.appendingPathComponent("manifest.json").path) }
+    }
+}
+
+/// Perpindahan langkah: isi baru datang dari samping sambil menajam.
+private struct StepShift: ViewModifier {
+    let x: CGFloat
+    let amount: Double
+
+    func body(content: Content) -> some View {
+        content.offset(x: x).opacity(1 - amount).blur(radius: 8 * amount)
+    }
+}
+
+/// Pendar di belakang notch, bernapas pelan.
+private struct SetupGlow: View {
+    @State private var breathing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Ellipse().fill(WaveInk.blue).frame(width: 170, height: 80).offset(x: breathing ? -76 : -60)
+            Ellipse().fill(WaveInk.coral).frame(width: 150, height: 74).offset(x: breathing ? 82 : 64)
+            Ellipse().fill(WaveInk.violet).frame(width: 180, height: 84).offset(y: breathing ? 16 : 6)
+        }
+        .blur(radius: 34)
+        .opacity(breathing ? 0.5 : 0.36)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 3.4).repeatForever(autoreverses: true)) { breathing = true }
+        }
     }
 }

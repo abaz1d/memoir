@@ -372,16 +372,10 @@ extension RecorderModel {
 
     func updateTabs(bundle: String, tabs: [BrowserTab]?, windows: [BrowserWindow]? = nil) {
         defer { refreshBridgeInfo() }
-        if let tabs {
-            browserTabs[bundle] = tabs.sorted { ($0.windowID, $0.index) < ($1.windowID, $1.index) }
-        } else {
-            browserTabs[bundle] = nil
-        }
-        if let windows {
-            browserWindows[bundle] = windows
-        } else if tabs == nil {
-            browserWindows[bundle] = nil
-        }
+        // Chrome mengirim ulang daftar yang sama berkali-kali; hanya perubahan nyata yang menggambar ulang notch.
+        let sorted = tabs?.sorted { ($0.windowID, $0.index) < ($1.windowID, $1.index) }
+        if browserTabs[bundle] != sorted { browserTabs[bundle] = sorted }
+        if windows != nil || tabs == nil, browserWindows[bundle] != windows { browserWindows[bundle] = windows }
         if let selected = selectedSource, case .tab = selected, !isAvailable(selected) {
             selectedSource = nil
         }

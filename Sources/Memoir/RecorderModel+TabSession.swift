@@ -30,13 +30,18 @@ extension RecorderModel {
             annotation.deactivate(clearStrokes: true)
         }
         phase = .waiting
-        // Bawa browser ke depan supaya popup konfirmasi terlihat.
-        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.activate()
     }
 
     func handleTabStatus(_ status: Bridge.Status) {
         guard let session = tabSession, session.requestID == status.requestID else { return }
         switch status.state {
+        case "confirm":
+            // Tab ini belum punya izin: bawa browser ke depan dan sorot ikon yang harus diklik.
+            guard phase == .waiting else { return }
+            NSRunningApplication.runningApplications(withBundleIdentifier: session.bundleID).first?.activate()
+            let hint = ToolbarGuide.Hint(shortcut: status.shortcut, isOnToolbar: status.isOnToolbar,
+                                         topHeight: status.topHeight.map { CGFloat($0) })
+            ToolbarGuide.shared.show(bundleID: session.bundleID, hint: hint) { [weak self] in self?.stop() }
         case "confirmed":
             guard phase == .waiting else { return }
             let delay = countdownDelay.rawValue

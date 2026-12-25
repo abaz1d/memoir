@@ -100,8 +100,10 @@ extension RecorderModel {
 
     /// Format yang bisa diputar & dipotong AVFoundation (WebM tidak).
     static func isPlayable(_ url: URL) -> Bool {
-        ["mp4", "mov", "m4a", "mp3", "wav", "aac"].contains(url.pathExtension.lowercased())
+        playableExtensions.contains(url.pathExtension.lowercased())
     }
+
+    nonisolated static let playableExtensions: Set<String> = ["mp4", "mov", "m4a", "mp3", "wav", "aac"]
 
     /// Player hanya dibuat saat detail dibuka, dan dilepas saat ditutup (tidak makan RAM saat idle).
     func setupDetailPlayer() {
