@@ -772,8 +772,8 @@ extension RecorderModel {
             && !isStarting
             && (mode == .voiceMemo || (mode == .tab && onlineMic))
             && !showingLibrary
-            && !showingSettings
             && !showingMirror
+            && !showingHome
             && !mics.isEmpty
 
         if showingMicPanel, let targetID = targetPreviewMicID {

@@ -136,13 +136,34 @@ struct NetworkStatsView: View {
     @ObservedObject var monitor: NetworkMonitor
     var notchWidth: CGFloat
     var height: CGFloat
+    /// Ruang di kanan untuk tombol pengaturan/pin/tutup.
+    var trailingReserve: CGFloat = 0
     @AppStorage("memoir.language") private var langRaw = AppLanguage.system.rawValue
 
     var body: some View {
         HStack(spacing: 0) {
-            ping.frame(maxWidth: .infinity)
+            // Kiri: ping dan kecepatan internet. Panel sempit: satuan disingkat dulu, lalu kecepatannya disembunyikan.
+            HStack(spacing: 11) {
+                ping.fixedSize()
+                ViewThatFits(in: .horizontal) {
+                    speed(compact: false)
+                    speed(compact: true)
+                    Color.clear.frame(width: 0, height: 0)
+                }
+            }
+            .padding(.leading, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Color.clear.frame(width: notchWidth)
-            speed.frame(maxWidth: .infinity)
+            // Kanan: pembuatnya, di sebelah tombol panel.
+            ViewThatFits(in: .horizontal) {
+                Text(L10n.authorName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white.opacity(0.66))
+                    .fixedSize()
+                Color.clear.frame(width: 0, height: 0)
+            }
+            .padding(.trailing, trailingReserve)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .frame(height: height)
         .foregroundColor(.white)
@@ -168,14 +189,15 @@ struct NetworkStatsView: View {
             }
         }
         .font(.system(size: 11, weight: .medium).monospacedDigit())
-        .help(L10n.pingHelp)
+        .tip(L10n.pingHelp)
     }
 
-    private var speed: some View {
-        HStack(spacing: 12) {
-            SpeedRow(symbol: "arrow.down", tint: .green, bytesPerSecond: monitor.downBps)
-            SpeedRow(symbol: "arrow.up", tint: Color(red: 0.35, green: 0.62, blue: 1.0), bytesPerSecond: monitor.upBps)
+    private func speed(compact: Bool) -> some View {
+        HStack(spacing: compact ? 7 : 12) {
+            SpeedRow(symbol: "arrow.down", tint: .green, bytesPerSecond: monitor.downBps, compact: compact)
+            SpeedRow(symbol: "arrow.up", tint: Color(red: 0.35, green: 0.62, blue: 1.0), bytesPerSecond: monitor.upBps, compact: compact)
         }
+        .fixedSize()
     }
 }
 
@@ -184,10 +206,11 @@ private struct SpeedRow: View {
     var symbol: String
     var tint: Color
     var bytesPerSecond: Double
+    var compact = false
 
     private var parts: (value: String, unit: String) {
-        if bytesPerSecond >= 1_000_000 { return (String(format: "%.1f", bytesPerSecond / 1_000_000), "MB/s") }
-        return (String(format: "%.0f", bytesPerSecond / 1_000), "KB/s")
+        if bytesPerSecond >= 1_000_000 { return (String(format: "%.1f", bytesPerSecond / 1_000_000), compact ? "M" : "MB/s") }
+        return (String(format: "%.0f", bytesPerSecond / 1_000), compact ? "K" : "KB/s")
     }
 
     private var active: Bool { bytesPerSecond >= 1_000 }

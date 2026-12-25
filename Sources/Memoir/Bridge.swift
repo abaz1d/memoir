@@ -8,6 +8,11 @@ final class Bridge: @unchecked Sendable {
         let requestID: String
         let state: String          // confirm | confirmed | recording | cancelled | error
         let message: String?
+        /// Hanya pada `confirm`: shortcut ekstensi, dan apakah ikonnya di-pin di toolbar.
+        var shortcut = ""
+        var isOnToolbar = true
+        /// Tinggi bagian atas browser di atas halaman web.
+        var topHeight: Double?
     }
 
     /// bundleID browser, daftar tab & jendela (nil = browser terputus).
@@ -33,6 +38,8 @@ final class Bridge: @unchecked Sendable {
         var tabs: [BrowserTab] = []
         /// Jendela browser milik sambungan ini.
         var windows: [BrowserWindow] = []
+        /// Versi ekstensi, dilaporkan lewat pesan "hello".
+        var version: String?
         let writeLock = NSLock()
         init(fd: Int32) { self.fd = fd }
     }
@@ -75,6 +82,15 @@ final class Bridge: @unchecked Sendable {
     var connectionSummary: [(bundleID: String, tabs: Int)] {
         locked {
             connections.values.map { (bundleID: $0.bundleID.isEmpty ? "(belum dikenal)" : $0.bundleID, tabs: $0.tabs.count) }
+        }
+    }
+
+    /// Browser yang ekstensinya tersambung, digabung antar profil.
+    var links: [BrowserLink] {
+        locked {
+            BrowserLink.merge(connections.values.filter { !$0.bundleID.isEmpty }.map {
+                BrowserLink(bundleID: $0.bundleID, profiles: 1, tabs: $0.tabs.count, version: $0.version)
+            })
         }
     }
 
@@ -251,6 +267,11 @@ final class Bridge: @unchecked Sendable {
             locked { conn.bundleID = bundle }
             send(conn, ["type": "getTabs"])
 
+        case "hello":
+            // Daftar tab menyusul setelah pesan ini, dan sekaligus menyegarkan tampilan.
+            let version = msg["version"] as? String
+            locked { conn.version = version }
+
         case "tabs":
             let list = (msg["tabs"] as? [[String: Any]] ?? []).compactMap { t -> BrowserTab? in
                 guard let id = t["id"] as? Int else { return nil }
@@ -292,7 +313,10 @@ final class Bridge: @unchecked Sendable {
                 }
             }
             if state == "cancelled" || state == "error" { discardCapture(requestID: requestID) }
-            onStatus?(Status(requestID: requestID, state: state, message: msg["message"] as? String))
+            onStatus?(Status(requestID: requestID, state: state, message: msg["message"] as? String,
+                             shortcut: msg["shortcut"] as? String ?? "",
+                             isOnToolbar: msg["isOnToolbar"] as? Bool ?? true,
+                             topHeight: (msg["topHeight"] as? NSNumber)?.doubleValue))
 
         case "chunk":
             guard let requestID = msg["requestId"] as? String,
@@ -420,6 +444,11 @@ final class Bridge: @unchecked Sendable {
     /// Kirim status tombol aksi rekaman terbaru ke ekstensi agar tampilan popup selalu sinkron.
     func sendControlState(_ fields: [String: Any], requestID: String) {
         sendCaptureMessage(type: "controlState", fields: fields, requestID: requestID)
+    }
+
+    /// Notch terbuka = pratinjau tab tajam & mulus; tertutup = kecil & jarang.
+    func sendPreviewDetail(open: Bool, requestID: String) {
+        sendCaptureMessage(type: "previewDetail", fields: ["open": open], requestID: requestID)
     }
 
     private func sendCaptureMessage(type: String, fields: [String: Any], requestID: String) {

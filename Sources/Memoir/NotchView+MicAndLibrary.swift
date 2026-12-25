@@ -2,458 +2,537 @@ import AVFoundation
 import SwiftUI
 
 extension NotchView {
-    // MARK: - Pemilih mikrofon (Online)
+    // MARK: - Bilah bawah Online: mic, Video/Audio, rekam
 
-    /// Muncul saat mic Online menyala: dropdown pilih mikrofon, dan meter untuk melihat suaranya masuk.
-    var onlineMicRow: some View {
+    var onlineRail: some View {
         HStack(spacing: 8) {
-            Menu {
-                Picker("", selection: Binding(
-                    get: { model.onlineMicID ?? "" },
-                    set: { model.onlineMicID = $0.isEmpty ? nil : $0 }
-                )) {
-                    Text(L10n.systemDefaultMic).tag("")
-                    ForEach(model.mics) { mic in
-                        Text(mic.name).tag(mic.id)
-                    }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "mic").font(.system(size: 9))
-                    Text(model.onlineMicName)
-                        .font(.system(size: 10, weight: .medium))
-                        .lineLimit(1)
-                        .frame(maxWidth: 150, alignment: .leading)
-                    // Ruang untuk panah dropdown (digambar di luar label, lihat overlay di bawah).
-                    Color.clear.frame(width: 9, height: 1)
-                }
-                .foregroundColor(.white.opacity(0.8))
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Capsule().fill(Color.white.opacity(0.1)))
-                .contentShape(Capsule())
+            onlineMicCapsule
+            CapsuleSegment(options: [false, true], selection: $model.audioOnly) {
+                $0 ? L10n.filterAudio : L10n.filterVideo
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .overlay(alignment: .trailing) {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.white.opacity(0.7))
-                    .padding(.trailing, 8)
-                    .allowsHitTesting(false)
-            }
-            .help(L10n.onlineMicPickerHelp)
-
-            if model.micPermission == .authorized {
-                MicLevelMeter(meter: model.micPreviewLevel, active: model.isMicPreviewActive)
-                    .frame(maxWidth: .infinity)
-            } else if model.micPermission == .notDetermined {
-                Spacer(minLength: 0)
-                Button(L10n.enableButton) { model.requestMicPermissionForPreview() }
-                    .buttonStyle(.notch)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.85))
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.12)))
-            } else {
-                Spacer(minLength: 0)
-                Button(L10n.openSettingsButton) { model.openMicPrivacySettings() }
-                    .buttonStyle(.notch)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.orange.opacity(0.9))
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.12)))
-            }
-        }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .surface(9)
-    }
-
-    // MARK: - Pemilih mikrofon (Offline)
-
-    var micPicker: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(L10n.microphonesTitle)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.7))
-                Spacer()
-                Text(L10n.selectedCount(model.selectedMicIDs.count))
-                    .font(.system(size: 10))
-                    .foregroundColor(.white.opacity(0.5))
-                Button { model.resetMics() } label: {
-                    Image(systemName: "arrow.counterclockwise").font(.system(size: 11))
-                        .rotationEffect(.degrees(Double(model.micScanID) * -360))
-                        .animation(.easeInOut(duration: 0.5), value: model.micScanID)
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.notch)
-                .accessibilityLabel(L10n.resetMicA11y)
-                .help(L10n.resetMicHelp)
-            }
-
-            RoundedScrollView {
-                VStack(spacing: 3) {
-                    if model.mics.isEmpty {
-                        Text(L10n.noMicrophonesFound)
-                            .font(.system(size: 11))
-                            .foregroundColor(.white.opacity(0.5))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(8)
-                    }
-                    ForEach(model.mics) { mic in
-                        let on = model.selectedMicIDs.contains(mic.id)
-                        Button { model.toggleMic(mic.id) } label: {
-                            HStack(spacing: 9) {
-                                CheckboxMark(on: on)
-                                Image(systemName: mic.icon)
-                                    .font(.system(size: 11))
-                                    .frame(width: 16)
-                                    .foregroundColor(.white.opacity(on ? 0.85 : 0.5))
-                                Text(mic.name)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.white.opacity(on ? 1 : 0.75))
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                                if mic.isDefault {
-                                    Text(L10n.defaultBadge)
-                                        .font(.system(size: 9, weight: .semibold))
-                                        .foregroundColor(.white.opacity(0.6))
-                                        .padding(.horizontal, 6).padding(.vertical, 2)
-                                        .background(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 0.5))
-                                }
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 7)
-                                .fill(on ? Color.white.opacity(0.09) : Color.clear))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.notch)
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                    }
-                }
-                .padding(3)
-                .animation(.easeOut(duration: 0.15), value: model.selectedMicIDs)
-            }
-            .frame(height: model.micListHeight)
-            .surface(9)
-
-            micInputMeterRow
-
-            if model.selectedMicIDs.count > 1 {
-                HStack(spacing: 6) {
-                    Text(L10n.outputTitle)
-                        .font(.system(size: 11))
-                        .foregroundColor(.white.opacity(0.6))
-                    ForEach(MemoOutput.allCases) { option in
-                        Button { model.memoOutput = option } label: {
-                            Text(option.title)
-                                .font(.system(size: 11, weight: .medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 5)
-                                .background(RoundedRectangle(cornerRadius: 7)
-                                    .fill(model.memoOutput == option ? Color.white.opacity(0.22) : Color.white.opacity(0.07)))
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.notch)
-                        .accessibilityAddTraits(model.memoOutput == option ? .isSelected : [])
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var micInputMeterRow: some View {
-        VStack(spacing: 7) {
-            if let name = model.previewMicName, (model.mics.count > 1 || model.selectedMicIDs.count > 1) {
-                HStack(spacing: 4) {
-                    Image(systemName: "waveform.path.ecg")
-                        .font(.system(size: 9))
-                        .foregroundColor(.white.opacity(0.45))
-                    Text(L10n.monitoringMic(name))
-                        .font(.system(size: 10))
-                        .foregroundColor(.white.opacity(0.5))
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-            }
-            if !model.mics.isEmpty {
-                HStack(spacing: 8) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 10))
-                            .foregroundColor(.white.opacity(0.55))
-                        Text(L10n.volumeTitle)
-                            .font(.system(size: 11))
-                            .foregroundColor(.white.opacity(0.7))
-                            .lineLimit(1)
-                    }
-                    .frame(width: 90, alignment: .leading)
-
-                    Image(systemName: "mic")
-                        .font(.system(size: 9))
-                        .foregroundColor(.white.opacity(0.45))
-
-                    Slider(
-                        value: Binding(
-                            get: { Double(model.micInputVolume) },
-                            set: { model.setMicInputVolume(Float($0)) }
-                        ),
-                        in: 0...1
-                    )
-                    .controlSize(.small)
-                    .disabled(!model.canAdjustMicVolume)
-                    .accessibilityLabel(L10n.volumeA11y)
-
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 10))
-                        .foregroundColor(.white.opacity(model.canAdjustMicVolume ? 0.8 : 0.4))
-
-                    Text("\(Int((model.micInputVolume * 100).rounded()))%")
-                        .font(.system(size: 10).monospacedDigit())
-                        .foregroundColor(.white.opacity(model.canAdjustMicVolume ? 0.65 : 0.35))
-                        .frame(width: 44, alignment: .trailing)
-                }
-                .opacity(model.canAdjustMicVolume ? 1 : 0.55)
-                .help(model.canAdjustMicVolume
-                    ? L10n.volumeHelpSupported
-                    : L10n.volumeHelpUnsupported)
-
-                Divider().background(Color.white.opacity(0.08))
-            }
-
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 10))
-                        .foregroundColor(.white.opacity(0.55))
-                    Text(L10n.intensityTitle)
-                        .font(.system(size: 11))
-                        .foregroundColor(.white.opacity(0.7))
-                        .lineLimit(1)
-                }
-                .frame(width: 90, alignment: .leading)
-
+            if model.onlineMic {
                 if model.micPermission == .authorized {
-                    MicLevelMeter(meter: model.micPreviewLevel, active: model.isMicPreviewActive)
-                        .frame(maxWidth: .infinity)
-                } else if model.micPermission == .notDetermined {
-                    Text(L10n.micTestPrompt)
-                        .font(.system(size: 11))
-                        .foregroundColor(.white.opacity(0.55))
-                    Spacer(minLength: 0)
-                    Button(L10n.enableButton) {
-                        model.requestMicPermissionForPreview()
-                    }
-                    .buttonStyle(.notch)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.85))
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                    // Suara mic Anda, supaya kelihatan masuk sebelum mulai merekam.
+                    // Halaman Online & Offline selalu ada berdampingan: hanya yang tampil yang digambar.
+                    TapeView(tape: model.previewTape, solo: true,
+                             active: model.isMicPreviewActive && model.mode == .tab, fps: 30)
+                        .frame(maxWidth: 120)
+                        .frame(height: 26)
                 } else {
-                    Text(L10n.micPermissionInactive)
-                        .font(.system(size: 11))
-                        .foregroundColor(.orange.opacity(0.9))
-                    Spacer(minLength: 0)
-                    Button(L10n.openSettingsButton) {
-                        model.openMicPrivacySettings()
-                    }
-                    .buttonStyle(.notch)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.85))
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(Capsule().fill(Color.white.opacity(0.12)))
+                    micPermissionButton
                 }
             }
+            Spacer(minLength: 0)
+            HomeRecordButton(height: 40) { model.start() }
+                .disabled(model.selectedSource == nil)
+                .opacity(model.selectedSource == nil ? 0.4 : 1)
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .surface(9)
+        .frame(height: 40)
     }
 
-    // MARK: - Daftar rekaman
+    /// Nyala/mati mic, dan nama mic sebagai dropdown saat menyala.
+    private var onlineMicCapsule: some View {
+        HStack(spacing: 0) {
+            RoundIconButton(icon: model.onlineMic ? "mic.fill" : "mic.slash",
+                            label: model.onlineMic ? L10n.onlineMicOnHelp : L10n.onlineMicOffHelp,
+                            on: model.onlineMic, size: 40) { model.onlineMic.toggle() }
+            if model.onlineMic { onlineMicMenu }
+        }
+        .background(Capsule().fill(Color.white.opacity(0.085)))
+        .animation(.easeOut(duration: 0.18), value: model.onlineMic)
+    }
 
-    /// Daftar rekaman, atau detail satu rekaman (player + penanda + potong) bila dibuka.
+    private var onlineMicMenu: some View {
+        Menu {
+            Picker("", selection: Binding(
+                get: { model.onlineMicID ?? "" },
+                set: { model.onlineMicID = $0.isEmpty ? nil : $0 }
+            )) {
+                Text(L10n.systemDefaultMic).tag("")
+                ForEach(model.mics) { mic in
+                    Text(mic.name).tag(mic.id)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Text(model.onlineMicName)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.white)
+                .lineLimit(1)
+                .frame(maxWidth: 130, alignment: .leading)
+                // Ruang untuk panah dropdown (digambar di luar label, lihat overlay di bawah).
+                .padding(.leading, 9).padding(.trailing, 30)
+                .frame(height: 40)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .hoverCursor(.pointer)
+        .fixedSize()
+        .overlay(alignment: .trailing) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundColor(.white.opacity(0.8))
+                .padding(.trailing, 13)
+                .allowsHitTesting(false)
+        }
+        .tip(L10n.onlineMicPickerHelp)
+    }
+
     @ViewBuilder
-    var libraryContent: some View {
-        if let file = model.openedRecording {
-            RecordingDetailView(model: model, file: file)
-                .transition(.opacity)
+    private var micPermissionButton: some View {
+        if model.micPermission == .notDetermined {
+            PanelPill(title: L10n.enableButton, icon: "mic") { model.requestMicPermissionForPreview() }
         } else {
-            libraryList.transition(.opacity)
+            PanelPill(title: L10n.openSettingsButton, icon: "exclamationmark.triangle") { model.openMicPrivacySettings() }
+                .tip(L10n.micPermissionInactive)
         }
     }
 
-    private var libraryList: some View {
+    // MARK: - Offline
+
+    var offlinePage: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                PanelBackButton { model.showingLibrary = false }
-                Text(L10n.recordingsTitle).font(.system(size: 14, weight: .semibold))
-                Spacer(minLength: 0)
-                SegmentedPill(options: LibraryFilter.allCases,
-                              selection: $model.libraryFilter,
-                              horizontalPadding: 8,
-                              title: \.title)
-                Button { model.openFolder() } label: {
-                    Image(systemName: "folder").font(.system(size: 11))
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.notch)
-                .accessibilityLabel(L10n.openFolderA11y)
-                .help(L10n.openFolderHelp)
-            }
-
-            // Pencarian berdasarkan nama file (tanggal, jam, "audio", "memo", dll).
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundColor(.white.opacity(0.5))
-                TextField(L10n.searchRecordingsPlaceholder, text: $model.librarySearch)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-                if !model.librarySearch.isEmpty {
-                    Button { model.librarySearch = "" } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 11))
-                            .foregroundColor(.white.opacity(0.5))
-                    }
-                    .buttonStyle(.notch)
-                    .accessibilityLabel(L10n.clearSearchRecordingsA11y)
-                }
-            }
-            .padding(.horizontal, 9).padding(.vertical, 6)
-            .surface(8, fill: 0.07)
-
-            RoundedScrollView {
-                LazyVStack(spacing: 4) {
-                    if model.filteredLibrary.isEmpty {
-                        Text(!model.librarySearch.isEmpty ? L10n.noMatchingRecordings
-                             : L10n.noFilteredRecordings(model.libraryFilter))
-                            .font(.system(size: 11))
-                            .foregroundColor(.white.opacity(0.5))
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 40)
-                    }
-                    ForEach(model.filteredLibrary) { file in libraryRow(file) }
-                }
-                .padding(4)
-                .animation(.easeOut(duration: 0.18), value: model.libraryFilter)
-                .animation(.easeOut(duration: 0.18), value: model.library)
-            }
-            .frame(height: 420)
-            .surface(9)
+            offlineTape
+            micRows
+            offlineRail.padding(.top, 4)
         }
     }
 
-    private func libraryRow(_ file: RecordingFile) -> some View {
-        let playing = model.playingURL == file.url
-        return HStack(spacing: 10) {
-            Button { model.togglePlay(file) } label: {
-                Image(systemName: playing ? "stop.fill" : (file.isAudio ? "play.fill" : "play.rectangle.fill"))
-                    .font(.system(size: 11))
-                    .frame(width: 28, height: 28)
-                    .background(Circle().fill(playing ? Color.accentColor : Color.white.opacity(0.1)))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.notch)
-            .accessibilityLabel(file.isAudio ? (playing ? L10n.stopPlaybackA11y : L10n.play) : L10n.openVideo)
-            .help(file.isAudio ? (playing ? L10n.stop : L10n.play) : L10n.openVideo)
-
-            Button {
-                model.detailTab = .putar
-                model.openedRecording = file
-            } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    MarqueeText(text: file.title, font: .system(size: 12, weight: .medium), color: .white)
-                    HStack(spacing: 5) {
-                        Image(systemName: file.isAudio ? "waveform" : "film").font(.system(size: 9))
-                        Text(Self.libraryMeta(file)).font(.system(size: 10))
-                        if file.markerCount > 0 {
-                            Label {
-                                Text("\(file.markerCount)")
-                            } icon: {
-                                FlagMarkerIcon(size: 10)
-                            }
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundColor(.green)
-                        }
-                    }
-                    .foregroundColor(.white.opacity(0.55))
-                    if playing {
-                        ProgressView(value: model.playProgress)
-                            .progressViewStyle(.linear)
-                            .tint(.accentColor)
-                            .controlSize(.mini)
-                            .transition(.opacity)
-                    }
+    private var offlineTape: some View {
+        Group {
+            if model.micPermission == .authorized {
+                TapeView(tape: model.previewTape, solo: true,
+                         active: model.isMicPreviewActive && model.mode == .voiceMemo)
+                    .frame(height: 70)
+                    .accessibilityHidden(false)
+                    .accessibilityLabel(L10n.meterLevelA11y)
+            } else {
+                HStack(spacing: 12) {
+                    Text(model.micPermission == .notDetermined ? L10n.micTestPrompt : L10n.micPermissionInactive)
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(0.7))
+                    micPermissionButton
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity)
+                .frame(height: 70)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .homeCard()
+    }
+
+    @ViewBuilder
+    private var micRows: some View {
+        if model.mics.isEmpty {
+            Text(L10n.noMicrophonesFound)
+                .font(.system(size: 12))
+                .foregroundColor(.white.opacity(0.62))
+                .frame(maxWidth: .infinity)
+                .frame(height: 48)
+                .choiceCard(selected: false, radius: 16)
+        } else if model.mics.count > 4 {
+            RoundedScrollView { micList }.frame(height: model.micListHeight)
+        } else {
+            micList
+        }
+    }
+
+    private var micList: some View {
+        VStack(spacing: 5) {
+            ForEach(model.mics) { mic in micRow(mic) }
+        }
+    }
+
+    private func micRow(_ mic: MicDevice) -> some View {
+        let on = model.selectedMicIDs.contains(mic.id)
+        let monitored = mic.id == model.targetPreviewMicID
+        return HStack(spacing: 12) {
+            Button { model.toggleMic(mic.id) } label: {
+                HStack(spacing: 11) {
+                    ZStack {
+                        Circle().fill(Color.white.opacity(on ? 1 : 0))
+                        Circle().strokeBorder(Color.white.opacity(on ? 1 : 0.4), lineWidth: 1.5)
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(.black)
+                            .opacity(on ? 1 : 0)
+                    }
+                    .frame(width: 20, height: 20)
+                    Image(systemName: mic.icon)
+                        .font(.system(size: 12))
+                        .frame(width: 18)
+                    Text(mic.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    if mic.isDefault {
+                        Text(L10n.defaultBadge)
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.62))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .foregroundColor(.white.opacity(on ? 1 : 0.75))
+                .frame(height: 48)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.notch)
-            .accessibilityLabel(L10n.openDetailsA11y(file.title))
-            .help(L10n.openDetailsHelp)
-
-            if confirmDelete == file.url {
-                // Konfirmasi di baris itu sendiri (tidak pakai dialog).
-                HStack(spacing: 4) {
-                    Button { confirmDelete = nil } label: {
-                        Text(L10n.cancel).font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.12)))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.notch)
-                    Button {
-                        confirmDelete = nil
-                        model.delete(file)
-                    } label: {
-                        Text(L10n.delete).font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.red))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.notch)
-                    .help(L10n.moveToTrashHelp)
-                }
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
-            } else {
-                HStack(spacing: 0) {
-                    transcriptButton(file)
-                    Button { confirmDelete = file.url } label: {
-                        Image(systemName: "trash").font(.system(size: 11))
-                            .foregroundColor(.white.opacity(0.7))
-                            .frame(width: 24, height: 24).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.notch)
-                    .accessibilityLabel(L10n.deleteTitleA11y(file.title))
-                    .help(L10n.deleteMoveToTrashHelp)
-                }
-                .transition(.opacity)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            if on {
+                MicVolumeSlider(mic: mic,
+                                level: monitored && model.isMicPreviewActive && model.mode == .voiceMemo ? model.micPreviewLevel : nil,
+                                systemVolume: monitored ? model.micInputVolume : nil)
+                    .frame(width: 156)
+                    .transition(.opacity)
             }
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8)
-            .fill(confirmDelete == file.url ? Color.red.opacity(0.14)
-                  : playing ? Color.white.opacity(0.1) : Color.white.opacity(0.04)))
-        .hairline(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .animation(.easeOut(duration: 0.18), value: playing)
-        .animation(.easeOut(duration: 0.18), value: confirmDelete)
+        .padding(.leading, 14).padding(.trailing, 16)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.085)))
+        .animation(.easeOut(duration: 0.15), value: on)
     }
 
-    /// Tombol transkrip di kartu: buat -> (antre / berjalan, klik = batal) -> buka hasilnya.
-    private func transcriptButton(_ file: RecordingFile) -> some View {
+    private var offlineRail: some View {
+        HStack(spacing: 8) {
+            if model.selectedMicIDs.count > 1 {
+                CapsuleSegment(options: MemoOutput.allCases, selection: $model.memoOutput) { $0.title }
+            }
+            if model.selectedMicIDs != model.mics.filter(\.isDefault).map(\.id) {
+                RoundIconButton(icon: "arrow.counterclockwise", label: L10n.resetMicHelp, size: 40) { model.resetMics() }
+            }
+            Spacer(minLength: 0)
+            HomeRecordButton(height: 40) { model.start() }
+        }
+        .frame(height: 40)
+    }
+}
+
+/// Volume input satu mic: batang menyala = suara yang masuk, garis putih = volumenya. Geser untuk mengubah.
+private struct MicVolumeSlider: View {
+    let mic: MicDevice
+    /// nil = mic ini tidak sedang dipantau, jadi hanya volumenya yang digambar.
+    let level: AudioLevel?
+    /// Volume terbaru dari System Settings (hanya untuk mic yang dipantau).
+    let systemVolume: Float?
+    @State private var volume: Float = 0
+    @State private var canSet = false
+
+    var body: some View {
+        GeometryReader { geo in
+            TimelineView(.animation(minimumInterval: 1.0 / 20, paused: level == nil)) { ctx in
+                Canvas { gc, size in
+                    _ = ctx.date
+                    let count = 31
+                    let step = size.width / CGFloat(count)
+                    let lit = Int((min(max(level?.value ?? 0, 0), 1) * Float(count)).rounded())
+                    for index in 0..<count {
+                        var bar = Path()
+                        let x = step * (CGFloat(index) + 0.5)
+                        bar.move(to: CGPoint(x: x, y: size.height / 2 - 4))
+                        bar.addLine(to: CGPoint(x: x, y: size.height / 2 + 4))
+                        gc.stroke(bar, with: .color(.white.opacity(index < lit ? 1 : 0.24)),
+                                  style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                    }
+                    let knob = CGRect(x: CGFloat(volume) * (size.width - 4), y: size.height / 2 - 10, width: 4, height: 20)
+                    gc.fill(Path(roundedRect: knob, cornerRadius: 2), with: .color(.white.opacity(canSet ? 1 : 0.4)))
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0).onChanged { value in
+                    guard canSet, geo.size.width > 0 else { return }
+                    apply(Float(value.location.x / geo.size.width))
+                }
+            )
+            .hoverCursor(.slideX, active: canSet)
+        }
+        .frame(height: 28)
+        .onAppear(perform: load)
+        .onChange(of: mic.id) { load() }
+        .onChange(of: systemVolume) { _, next in
+            if let next, next > 0 { volume = next }
+        }
+        .tip(canSet ? L10n.volumeHelpSupported : L10n.volumeHelpUnsupported)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(L10n.volumeA11y): \(mic.name)")
+        .accessibilityValue("\(Int((volume * 100).rounded()))%")
+        .accessibilityAdjustableAction { direction in
+            guard canSet else { return }
+            apply(volume + (direction == .increment ? 0.05 : -0.05))
+        }
+    }
+
+    private func load() {
+        let state = AudioDevices.inputVolumeState(uid: mic.id)
+        volume = state?.volume ?? 0
+        canSet = state?.canSet ?? false
+    }
+
+    private func apply(_ value: Float) {
+        volume = min(max(value, 0), 1)
+        AudioDevices.setInputVolume(volume, uid: mic.id)
+    }
+}
+
+// MARK: - Rekaman
+
+extension RecordingFile {
+    /// Judul tanpa cap waktu di depannya: "2026-12-24 09.30.11 · Rapat" -> "Rapat". Tanpa judul, dipakai apa adanya.
+    var displayTitle: String { Self.stripStamp(title) }
+
+    static func stripStamp(_ title: String) -> String {
+        guard let separator = title.range(of: " · ") else { return title }
+        let stamp = title[..<separator.lowerBound]
+        guard stamp.count == 19, stamp.allSatisfy({ $0.isNumber || "-. ".contains($0) }) else { return title }
+        let rest = title[separator.upperBound...].trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? title : rest
+    }
+
+    /// "24 Des, 09.30 · 42:10"
+    var shortMeta: String {
+        let day = (L10n.isIndonesian ? Self.dateID : Self.dateEN).string(from: date)
+        guard let duration else { return day }
+        return day + " · " + Self.clock(duration)
+    }
+
+    static func clock(_ seconds: Double) -> String {
+        let t = Int(seconds.rounded())
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
+                         : String(format: "%d:%02d", t / 60, t % 60)
+    }
+
+    private static let dateID: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "id_ID")
+        f.dateFormat = "d MMM, HH.mm"
+        return f
+    }()
+
+    private static let dateEN: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.dateFormat = "MMM d, HH:mm"
+        return f
+    }()
+}
+
+/// Halaman Rekaman: kartu 3 kolom dengan gelombang suaranya, atau detail satu rekaman bila dibuka.
+struct LibraryPanel: View {
+    @ObservedObject var model: RecorderModel
+    @State private var menuURL: URL?
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+
+    var body: some View {
+        if let file = model.openedRecording {
+            RecordingDetailView(model: model, file: file)
+                .id(file.url)
+                .transition(.opacity)
+        } else {
+            list.transition(.opacity)
+        }
+    }
+
+    private var list: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                SearchField(placeholder: L10n.searchRecordingsPlaceholder, text: $model.librarySearch,
+                            clearLabel: L10n.clearSearchRecordingsA11y)
+                CapsuleSegment(options: LibraryFilter.allCases, selection: $model.libraryFilter, height: 34) { $0.title }
+                RoundIconButton(icon: "folder", label: L10n.openFolderHelp) { model.openFolder() }
+            }
+            RoundedScrollView {
+                if model.filteredLibrary.isEmpty {
+                    Text(!model.librarySearch.isEmpty ? L10n.noMatchingRecordings
+                         : L10n.noFilteredRecordings(model.libraryFilter))
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(0.62))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 100)
+                }
+                LazyVGrid(columns: columns, spacing: 8) {
+                    ForEach(model.filteredLibrary) { file in
+                        RecordingCard(model: model, file: file, menuURL: $menuURL)
+                    }
+                }
+                .animation(.easeOut(duration: 0.18), value: model.libraryFilter)
+                .animation(.easeOut(duration: 0.18), value: model.library)
+            }
+            // Dua baris penuh dan sepotong baris ketiga, tanda daftarnya masih berlanjut.
+            .frame(height: 298)
+        }
+    }
+}
+
+private struct RecordingCard: View {
+    @ObservedObject var model: RecorderModel
+    let file: RecordingFile
+    @Binding var menuURL: URL?
+    @State private var peaks: [Float]?
+    @State private var markers: [Marker] = []
+    @State private var confirmingDelete = false
+    @State private var hovered = false
+
+    private var showsMenu: Bool { menuURL == file.url }
+    private var playing: Bool { model.playingURL == file.url }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(file.displayTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    Text(file.shortMeta)
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.62))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                playButton
+            }
+            Spacer(minLength: 4)
+            if showsMenu {
+                menu.transition(.opacity)
+            } else {
+                WaveformView(peaks: peaks, progress: playing ? model.playProgress : nil, marks: marks)
+                    .frame(height: 32)
+                Spacer(minLength: 4)
+                footer
+            }
+        }
+        .padding(.horizontal, 13).padding(.top, 11).padding(.bottom, 7)
+        .frame(height: 126, alignment: .top)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .fill(Color.white.opacity(playing ? 0.13 : (hovered ? 0.115 : 0.085))))
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        // Bukan Button: Button menelan gerakan seret, padahal kartu ini bisa diseret ke aplikasi lain.
+        .onTapGesture { open() }
+        .onHover { hovered = $0 }
+        .hoverCursor(.pointer)
+        .animation(.easeOut(duration: 0.14), value: hovered)
+        .onDrag {
+            model.isDraggingRecording = true
+            return NSItemProvider(object: file.url as NSURL)
+        }
+        .tip("\(file.title)\n\(L10n.openDetailsDragHelp)")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(L10n.openDetailsA11y(file.title))
+        .accessibilityAction { open() }
+        .animation(.easeOut(duration: 0.15), value: showsMenu)
+        .animation(.easeOut(duration: 0.15), value: confirmingDelete)
+        .onChange(of: showsMenu) { _, shown in if !shown { confirmingDelete = false } }
+        .task(id: file.url, priority: .utility) {
+            markers = file.markerCount > 0 ? MarkerStore.load(for: file.url) : []
+            let loaded = await WaveformLoader.shared.peaks(for: file.url)
+            if !Task.isCancelled { peaks = loaded }
+        }
+    }
+
+    private var marks: [Double] {
+        guard let duration = file.duration, duration > 0 else { return [] }
+        return markers.map { $0.time / duration }
+    }
+
+    private func open() {
+        model.detailTab = file.hasTranscript ? .transkrip : .putar
+        model.openedRecording = file
+    }
+
+    /// Audio diputar langsung di kartu; video dibuka di detail karena perlu gambarnya.
+    private var playButton: some View {
+        Button { if file.isAudio { model.togglePlay(file) } else { open() } } label: {
+            Image(systemName: playing ? "stop.fill" : (file.isAudio ? "play.fill" : "film"))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(playing ? .black : .white)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(Color.white.opacity(playing ? 0.9 : 0.12)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.notch)
+        .accessibilityLabel(file.isAudio ? (playing ? L10n.stopPlaybackA11y : L10n.play) : L10n.openVideo)
+        .tip(file.isAudio ? (playing ? L10n.stop : L10n.play) : L10n.openVideo)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 6) {
+            transcriptButton
+            Spacer(minLength: 0)
+            Button { menuURL = file.url } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 30, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.notch)
+            .padding(.trailing, -7)
+            .accessibilityLabel(L10n.moreTools)
+            .tip(L10n.moreTools)
+        }
+        .frame(height: 24)
+    }
+
+    private var transcriptButton: some View {
         let job = model.transcriptJobs[file.url]
         let supported = RecorderModel.isPlayable(file.url)
         return Button { model.transcriptTapped(file) } label: {
-            TranscriptBadge(job: job, done: file.hasTranscript)
-                .frame(width: 24, height: 24).contentShape(Rectangle())
+            HStack(spacing: 5) {
+                if job != nil { TranscriptBadge(job: job, done: false) }
+                Text(statusText(job, supported: supported))
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .lineLimit(1)
+            }
+            .foregroundColor(.white.opacity(file.hasTranscript || job != nil ? 0.9 : 0.62))
+            .frame(height: 24)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.notch)
         .disabled(!supported)
-        .opacity(supported ? 1 : 0.3)
-        .accessibilityLabel(Self.transcriptHelp(job, done: file.hasTranscript, supported: supported))
-        .help(Self.transcriptHelp(job, done: file.hasTranscript, supported: supported))
+        .tip(Self.transcriptHelp(job, done: file.hasTranscript, supported: supported))
+    }
+
+    private func statusText(_ job: TranscriptJob?, supported: Bool) -> String {
+        guard supported else { return file.url.pathExtension.uppercased() }
+        guard let job else { return file.hasTranscript ? L10n.openTranscript : L10n.createTranscriptButton }
+        if job.isFailed { return L10n.retryTitle }
+        if case .queued = job { return L10n.transcriptQueuedTitle }
+        return job.percent.map { L10n.homeTranscribing($0) } ?? L10n.transcriptPreparingTitle
+    }
+
+    private var menu: some View {
+        HStack(spacing: 8) {
+            if confirmingDelete {
+                PanelPill(title: L10n.cancel, height: 34) { confirmingDelete = false }
+                Button {
+                    menuURL = nil
+                    model.delete(file)
+                } label: {
+                    Text(L10n.delete)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .frame(height: 34)
+                        .background(Capsule().fill(Color.red.opacity(0.75)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.notch)
+                .tip(L10n.moveToTrashHelp)
+            } else {
+                RoundIconButton(icon: "square.and.arrow.up", label: L10n.airDropHelp) {
+                    menuURL = nil
+                    model.airDrop(file)
+                }
+                RoundIconButton(icon: "folder", label: L10n.revealInFinder) {
+                    menuURL = nil
+                    model.reveal(file)
+                }
+                RoundIconButton(icon: "trash", label: L10n.deleteMoveToTrashHelp) { confirmingDelete = true }
+                Spacer(minLength: 0)
+                RoundIconButton(icon: "xmark", label: L10n.closeMore) { menuURL = nil }
+            }
+        }
+        .frame(height: 34)
+        .padding(.bottom, 6)
     }
 
     private static func transcriptHelp(_ job: TranscriptJob?, done: Bool, supported: Bool) -> String {
@@ -466,126 +545,5 @@ extension NotchView {
         case .running(let progress): return L10n.transcriptRunningHelp(Int(progress * 100))
         case .failed(let reason): return L10n.transcriptFailedHelp(reason)
         }
-    }
-
-    private static let libraryDateID: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "id_ID")
-        f.dateFormat = "d MMM, HH.mm"
-        return f
-    }()
-
-    private static let libraryDateEN: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US")
-        f.dateFormat = "MMM d, HH:mm"
-        return f
-    }()
-
-    private static func libraryMeta(_ file: RecordingFile) -> String {
-        let formatter = L10n.isIndonesian ? libraryDateID : libraryDateEN
-        var parts = [formatter.string(from: file.date)]
-        if let d = file.duration {
-            let t = Int(d.rounded())
-            parts.append(t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
-                                   : String(format: "%d:%02d", t / 60, t % 60))
-        }
-        parts.append(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
-        parts.append(file.url.pathExtension.uppercased())
-        return parts.joined(separator: " · ")
-    }
-}
-
-/// Meter batang bertahap + pembacaan dB ringan berbasis Canvas untuk pratinjau volume mikrofon.
-private struct MicLevelMeter: View {
-    let meter: AudioLevel
-    let active: Bool
-    @State private var tracker = PeakTracker()
-    @AppStorage("memoir.language") private var langRaw = AppLanguage.system.rawValue
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private final class PeakTracker {
-        var peak: Double = 0
-        var holdUntil: Date = .distantPast
-        var lastDate: Date?
-
-        func update(level: Double, now: Date) -> Double {
-            let dt = min(max(now.timeIntervalSince(lastDate ?? now), 0), 0.2)
-            lastDate = now
-            if level >= peak {
-                peak = level
-                holdUntil = now.addingTimeInterval(0.45)
-            } else if now >= holdUntil {
-                peak = max(level, peak - dt * 0.65)
-            }
-            return peak
-        }
-    }
-
-    var body: some View {
-        let silentLabel = L10n.meterSilentLabel
-        let dbValue = Int((min(max(meter.value, 0), 1) * 50 - 50).rounded())
-        let readout = !active ? "" : (meter.value < 0.03 ? silentLabel : "\(dbValue) dB")
-        // Dengan "Kurangi gerakan", meter tetap diperbarui (lebih jarang) supaya level tetap terbaca.
-        TimelineView(.animation(minimumInterval: reduceMotion ? 0.2 : 1.0 / 30, paused: !active)) { ctx in
-            Canvas { context, size in
-                let level = Double(min(max(active ? meter.value : 0, 0), 1))
-                let peak = active ? tracker.update(level: level, now: ctx.date) : 0
-                let readoutWidth: CGFloat = 44
-                let barsWidth = max(size.width - readoutWidth - 6, 40)
-                let count = 30
-                let gap: CGFloat = 2
-                let barWidth = max((barsWidth - gap * CGFloat(count - 1)) / CGFloat(count), 1.5)
-                let corner = min(1.5, barWidth / 2)
-                let activeBars = Int((level * Double(count)).rounded(.up))
-                let peakBars = Int((peak * Double(count)).rounded(.up))
-                let peakIdx = peak > 0.03 ? min(max(peakBars - 1, 0), count - 1) : -1
-                let barHeight = min(size.height, 10)
-                let top = (size.height - barHeight) / 2
-
-                for i in 0..<count {
-                    let ratio = Double(i + 1) / Double(count)
-                    let rect = CGRect(
-                        x: CGFloat(i) * (barWidth + gap),
-                        y: top,
-                        width: barWidth,
-                        height: barHeight
-                    )
-                    let path = Path(roundedRect: rect, cornerRadius: corner)
-                    let zone = Self.zoneColor(for: ratio)
-                    let isLit = (i < activeBars && level > 0.02) || i == peakIdx
-                    context.fill(path, with: .color(zone.opacity(isLit ? 0.95 : 0.14)))
-                }
-
-                let db = Int((level * 50 - 50).rounded())
-                let label = level < 0.03 ? silentLabel : "\(db) dB"
-                let labelColor: Color
-                if level < 0.03 {
-                    labelColor = .white.opacity(0.45)
-                } else if level > 0.58 {
-                    labelColor = Self.zoneColor(for: level)
-                } else {
-                    labelColor = .white.opacity(0.8)
-                }
-                let resolved = context.resolve(
-                    Text(label)
-                        .font(.system(size: 10).monospacedDigit())
-                        .foregroundColor(labelColor)
-                )
-                context.draw(resolved, at: CGPoint(x: size.width, y: size.height / 2), anchor: .trailing)
-            }
-        }
-        .frame(height: 14)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.meterLevelA11y)
-        .accessibilityValue(readout)
-    }
-
-    /// Skala warna studio dari kiri ke kanan: hijau aman -> kuning -> oranye -> merah klip.
-    private static func zoneColor(for ratio: Double) -> Color {
-        if ratio <= 0.58 { return Color(red: 0.22, green: 0.80, blue: 0.44) }
-        if ratio <= 0.76 { return Color(red: 0.96, green: 0.78, blue: 0.16) }
-        if ratio <= 0.90 { return Color(red: 0.98, green: 0.48, blue: 0.14) }
-        return Color(red: 0.96, green: 0.24, blue: 0.24)
     }
 }

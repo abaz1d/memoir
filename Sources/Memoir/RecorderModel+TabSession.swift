@@ -64,6 +64,7 @@ extension RecorderModel {
             tabStartedAt = Date()
             micOffset = 0
             syncTabControlState()
+            syncTabPreviewDetail()
             if session.micEnabled { Task { await startTabMic(requestID: session.requestID) } }
         case "cancelled":
             endTabSession(message: L10n.tabCancelledMessage)
@@ -99,6 +100,11 @@ extension RecorderModel {
         }
         // Rekaman tab keburu selesai saat mic baru menyala.
         if tabSession?.requestID != requestID { _ = await engine.stop() }
+    }
+
+    func syncTabPreviewDetail() {
+        guard let session = tabSession, phase == .recording, !activeAudioOnly else { return }
+        bridge.sendPreviewDetail(open: expanded, requestID: session.requestID)
     }
 
     func syncTabControlState() {

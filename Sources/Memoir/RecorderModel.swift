@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import ScreenCaptureKit
+import ServiceManagement
 import SwiftUI
 
 struct NotchLayoutKey: Hashable {
@@ -8,11 +9,12 @@ struct NotchLayoutKey: Hashable {
     let mode: RecordingMode
     let audioOnly: Bool
     let showingLibrary: Bool
-    let showingSettings: Bool
     let showingMirror: Bool
+    let showingHome: Bool
     let annotationOpen: Bool
     let detailOpen: Bool
     let showsPreview: Bool
+    let previewLarge: Bool
     let mutedSpeech: Bool
     let hasMessage: Bool
     let micListRows: Int
@@ -21,6 +23,12 @@ struct NotchLayoutKey: Hashable {
     let onlineMicRow: Bool
     let topInset: CGFloat
     let language: AppLanguage
+}
+
+/// Bentuk hitam yang sedang diserahterimakan antara panel notch dan contekan.
+struct NotchHandoff: Equatable {
+    let size: CGSize
+    let bottomRadius: CGFloat
 }
 
 /// Buffer terpisah untuk gambar pratinjau live (hingga 30 fps) agar tidak memicu re-render seluruh NotchView.
@@ -77,11 +85,25 @@ final class RecorderModel: ObservableObject {
         didSet { Prefs.set(MixSettings.keepMicStemKey, keepMicStem) }
     }
 
+    // Beranda
+    /// Halaman pertama saat notch dibuka. Rekaman, Cermin, dan Pengaturan tampil di atasnya.
+    @Published var showingHome = true {
+        didSet { updateMicPreview() }
+    }
+    @Published var latestRecording: RecordingFile?
+    @Published var recordingCount = 0
+    /// Pratinjau besar saat merekam video (bawaannya kecil supaya panelnya pendek).
+    @Published var previewLarge = Prefs.bool("memoir.previewLarge") {
+        didSet {
+            Prefs.set("memoir.previewLarge", previewLarge)
+            engine.setPreviewDetail(expanded: expanded, large: previewLarge)
+        }
+    }
+
     // Daftar rekaman
     @Published var showingLibrary = false {
         didSet {
             if showingLibrary {
-                showingSettings = false
                 showingMirror = false
                 reloadLibrary()
             } else {
@@ -92,20 +114,12 @@ final class RecorderModel: ObservableObject {
             updateMicPreview()
         }
     }
-    @Published var showingSettings = false {
-        didSet {
-            if showingSettings { showingLibrary = false; showingMirror = false }
-            updateAutoPin(active: showingSettings, flag: &settingsAutoPinned)
-            updateMicPreview()
-        }
-    }
     /// Cermin: pratinjau kamera depan. Kamera hanya menyala selama panel ini tampil.
     @Published var showingMirror = false {
         didSet {
             if showingMirror {
                 mirrorOpenID &+= 1
                 showingLibrary = false
-                showingSettings = false
             } else {
                 MirrorCamera.shared.stopNow()
             }
@@ -170,6 +184,24 @@ final class RecorderModel: ObservableObject {
             reloadLibrary()
         }
     }
+    /// Notch dibuka dengan klik, bukan hover.
+    @Published var openOnClick = Prefs.bool("memoir.openOnClick") {
+        didSet { Prefs.set("memoir.openOnClick", openOnClick) }
+    }
+    /// Cahaya warna-warni di tepi panel saat terbuka.
+    @Published var panelGlow = Prefs.bool("memoir.panelGlow", default: true) {
+        didSet { Prefs.set("memoir.panelGlow", panelGlow) }
+    }
+    /// Status "buka saat login" dari macOS (diubah lewat `setLaunchAtLogin`).
+    @Published var launchAtLogin = SMAppService.mainApp.status == .enabled
+    /// Diisi NotchController: buka/tutup notch dari shortcut.
+    var onToggleNotch: (() -> Void)?
+    /// Kursor sedang singgah di notch tertutup: notch mengembang sedikit sebelum terbuka.
+    @Published var isNotchHovered = false
+    /// Pesan singkat yang turun sebentar dari notch tertutup (mis. rekaman tersimpan).
+    @Published var peekMessage: String?
+    /// Kartu rekaman sedang diseret keluar dari notch.
+    var isDraggingRecording = false
     var isChoosingFolder = false
     /// Shortcut yang gagal didaftarkan (sudah dipakai aplikasi lain).
     @Published var failedShortcuts: [HotKeys.Action] = []
@@ -268,6 +300,8 @@ final class RecorderModel: ObservableObject {
     @Published var browserWindows: [String: [BrowserWindow]] = [:]
     /// Status sambungan ke ekstensi, ditampilkan di notch untuk diagnosis.
     @Published var bridgeInfo: [String] = []
+    /// Browser yang ekstensinya sedang tersambung (halaman Browser di Pengaturan).
+    @Published var browserLinks: [BrowserLink] = []
     @Published var lastFiles: [URL] = []
 
     // Voice memo
@@ -292,15 +326,20 @@ final class RecorderModel: ObservableObject {
     var observedVolumeMicID: String?
     var lastMicVolumeWriteAt = Date.distantPast
     let micPreviewLevel = AudioLevel()
+    /// Gelombang mic sebelum merekam (Online & Offline).
+    let previewTape = LevelTape()
+    var previewTapeStart: CFAbsoluteTime = 0
     let micMonitor = MicInputMonitor()
-    let meter = AudioLevel()
+    /// Riwayat level dua jalur untuk pita gelombang saat merekam.
+    let tape = LevelTape()
     let network = NetworkMonitor()
 
     // Diisi oleh NotchController.
     @Published var expanded = false {
         didSet {
             updateMicPreview()
-            engine.setPreviewHighRate(expanded)
+            engine.setPreviewDetail(expanded: expanded, large: previewLarge)
+            if expanded != oldValue { syncTabPreviewDetail() }
             if !expanded { cancelThumbnails() }
         }
     }
@@ -327,6 +366,8 @@ final class RecorderModel: ObservableObject {
     /// Corat-coret layar (overlay macOS + komposit ke video / kanvas tab Chrome).
     let annotation = AnnotationModel()
     @Published var isAnnotating = false
+    /// Ada nilainya = panel notch tertutup, tapi digambar seukuran contekan selama transisinya.
+    @Published var notchHandoff: NotchHandoff?
     var activeAnnotationTarget: AnnotationTarget = .none
     @Published var activeAnnotationDisplayID: CGDirectDisplayID?
     private var startDate = Date()
@@ -434,36 +475,33 @@ final class RecorderModel: ObservableObject {
                 Task { @MainActor in self?.refreshMics() }
             }
         }
-        engine.onLevel = { [weak self] raw in
-            Task { @MainActor in self?.applyLevel(raw, from: "engine") }
+        engine.onSystemLevel = { [weak self] raw in
+            Task { @MainActor in self?.recordTape(raw, lane: .meeting) }
+        }
+        engine.onMicLevel = { [weak self] raw in
+            Task { @MainActor in self?.recordTape(raw, lane: .mic) }
         }
         // Tab Chrome: suara tab dihitung di ekstensi, supaya gelombang ikut suara meeting, bukan cuma mic.
         bridge.onLevel = { [weak self] requestID, raw in
             Task { @MainActor in
                 guard let self, self.tabSession?.requestID == requestID else { return }
-                self.applyLevel(raw, from: "tab")
+                self.recordTape(raw, lane: .meeting)
             }
         }
         engine.onInterrupted = { [weak self] in
             Task { @MainActor in
                 guard let self, self.phase == .recording else { return }
-                self.stop()
-                self.message = L10n.recordingInterruptedMessage
+                self.stop { [weak self] in
+                    guard let self else { return }
+                    self.message = [self.message, L10n.recordingInterruptedMessage].compactMap { $0 }.joined(separator: " ")
+                }
             }
         }
     }
 
-    /// Gelombang: naik cepat, turun pelan, supaya gerakannya enak dilihat. Sumber: mic, tab.
-    private var levels: [String: (value: Float, at: CFAbsoluteTime)] = [:]
-
-    private func applyLevel(_ raw: Float, from source: String) {
-        let now = CFAbsoluteTimeGetCurrent()
-        levels[source] = (raw, now)
-        // Ambil yang paling keras dari sumber yang masih aktif (kiriman < 0,25 detik lalu).
-        let peak = levels.values.filter { now - $0.at < 0.25 }.map(\.value).max() ?? 0
-        let target: Float = (phase == .recording && !isPaused) ? peak : 0
-        let current = meter.value
-        meter.value = target > current ? target : current * 0.75 + target * 0.25
+    private func recordTape(_ raw: Float, lane: LevelTape.Lane) {
+        guard phase == .recording, !isPaused else { return }
+        tape.push(raw, lane: lane, at: recordingTime)
     }
 
     // MARK: - Ukuran notch
@@ -535,13 +573,33 @@ final class RecorderModel: ObservableObject {
         return (activeMode.title, activeMode.icon)
     }
 
+    /// Tinggi baris indikator saat tertutup (tanpa pesan yang turun di bawahnya).
+    var collapsedBarHeight: CGFloat { collapsedBaseSize.height }
+    static let peekHeight: CGFloat = 44
+
     var collapsedSize: CGSize {
+        var size = collapsedBaseSize
+        if peekMessage != nil {
+            size.width = max(size.width, 400)
+            size.height += Self.peekHeight
+        } else if isNotchHovered, !showsAnnotationTools {
+            size.width += 20
+            size.height += 4
+        }
+        return size
+    }
+
+    private var collapsedBaseSize: CGSize {
+        if showsAnnotationTools {
+            return CGSize(width: (hasNotch ? notchSize.width : 0) + Self.annotationWing * 2,
+                          height: hasNotch ? notchSize.height : 32)
+        }
         if hasNotch {
-            let wings: CGFloat = phase == .idle ? 0
+            let wings: CGFloat = phase == .idle ? (collapsedTranscript == nil ? 0 : 96)
                 : (phase == .waiting ? 84 : (showsPreview ? 220 : 184))
             return CGSize(width: notchSize.width + wings, height: notchSize.height)
         }
-        if phase == .idle { return CGSize(width: 112, height: 18) }
+        if phase == .idle { return CGSize(width: 112, height: collapsedTranscript == nil ? 18 : 24) }
         if phase == .waiting { return CGSize(width: 84, height: 24) }
         return CGSize(width: showsPreview ? 240 : 196, height: 24)
     }
@@ -551,11 +609,12 @@ final class RecorderModel: ObservableObject {
                        mode: mode,
                        audioOnly: audioOnly,
                        showingLibrary: showingLibrary,
-                       showingSettings: showingSettings,
                        showingMirror: showingMirror,
-                       annotationOpen: isAnnotating,
+                       showingHome: showingHome,
+                       annotationOpen: showsAnnotationTools,
                        detailOpen: openedRecording != nil,
                        showsPreview: showsPreview,
+                       previewLarge: previewLarge,
                        mutedSpeech: mutedSpeech,
                        hasMessage: message != nil,
                        micListRows: min(max(mics.count, 1), 4),
@@ -575,35 +634,50 @@ final class RecorderModel: ObservableObject {
 
     var expandedSize: CGSize {
         if let measured = measuredHeights[layoutKey] {
-            return CGSize(width: 546, height: measured)
+            return CGSize(width: expandedWidth, height: measured)
         }
-        return CGSize(width: 546, height: fallbackExpandedHeight)
+        return CGSize(width: expandedWidth, height: fallbackExpandedHeight)
+    }
+
+    /// Lebar mengikuti isi halaman, bukan satu ukuran untuk semua.
+    private var expandedWidth: CGFloat {
+        switch phase {
+        case .idle where showingMirror: return 560
+        case .idle where showingLibrary: return openedRecording == nil ? 720 : 620
+        case .idle where showingHome: return 760
+        case .idle: return mode == .tab ? 640 : 560
+        case .countdown: return 470
+        // Ramping, supaya tidak menutupi popup ekstensi yang justru harus diklik.
+        case .waiting: return 384
+        // Alat gambar melebar di baris kontrol: panelnya ikut melebar supaya tombol lain tetap muat.
+        case .recording where showsAnnotationTools: return 690
+        case .recording, .saving: return showsPreview && previewLarge ? 630 : 560
+        }
     }
 
     private var fallbackExpandedHeight: CGFloat {
         let body: CGFloat
         switch phase {
         case .idle where showingMirror:
-            body = 380
-        case .idle where showingSettings:
-            body = 450
+            body = 254
         case .idle where showingLibrary:
-            body = 556
+            body = openedRecording == nil ? 364 : 440
+        case .idle where showingHome:
+            body = 240
         case .idle:
-            let tray: CGFloat = isAnnotating ? 48 : 0
             switch mode {
-            case .tab: body = 572 + tray
-            case .voiceMemo: body = 348 + micListHeight + (selectedMicIDs.count > 1 ? 30 : 0) + tray
+            case .tab: body = 382
+            case .voiceMemo: body = 174 + micListHeight
             }
         case .countdown: body = 160
-        case .waiting: body = 196
+        case .waiting: body = 128
         case .recording, .saving:
-            body = 150 + (mutedSpeech ? 42 : 0) + (showsPreview ? 302 : 0) + (isAnnotating && canAnnotateInRecording ? 48 : 0)
+            body = (showsPreview ? 312 : 270) + (showsPreview && previewLarge ? 262 : 0) + (mutedSpeech ? 50 : 0)
         }
         return body + topInset
     }
 
-    var micListHeight: CGFloat { CGFloat(min(max(mics.count, 1), 4)) * 29 + 6 }
+    var micListHeight: CGFloat { CGFloat(min(max(mics.count, 1), 4)) * 53 - 5 }
 
     var elapsedText: String {
         let t = Int(elapsed)
@@ -746,6 +820,10 @@ final class RecorderModel: ObservableObject {
             addMarker()
         case .toggleAnnotate:
             toggleAnnotation()
+        case .toggleNotch:
+            onToggleNotch?()
+        case .toggleCue:
+            CueCardController.shared.toggle()
         }
     }
 
@@ -800,8 +878,8 @@ final class RecorderModel: ObservableObject {
             return
         }
         let micEngine = CaptureEngine()
-        micEngine.onLevel = { [weak self] raw in
-            Task { @MainActor in self?.applyLevel(raw, from: "lateMic") }
+        micEngine.onMicLevel = { [weak self] raw in
+            Task { @MainActor in self?.recordTape(raw, lane: .mic) }
         }
         micEngine.onMutedSpeech = { [weak self] on in
             Task { @MainActor in self?.handleMutedSpeech(on) }
@@ -986,7 +1064,7 @@ final class RecorderModel: ObservableObject {
                 }
 
                 engine.setMuted(isMuted)
-                engine.setPreviewHighRate(expanded)
+                engine.setPreviewDetail(expanded: expanded, large: previewLarge)
                 setPreview(nil)
                 if mode != .tab { activeAudioOnly = false }
                 engine.preferredMicUID = onlineMicID
@@ -1009,6 +1087,7 @@ final class RecorderModel: ObservableObject {
     func beginRecordingClock() {
         countdownRemaining = 0
         markers = []
+        tape.reset()
         markFlash = nil
         mutedSpeech = false
         isPaused = false
@@ -1025,7 +1104,10 @@ final class RecorderModel: ObservableObject {
                 guard let self, self.phase == .recording, !self.isPaused else { return }
                 self.diskTicks += 1
                 if self.diskTicks % 20 == 0 { self.checkDiskWhileRecording() }
-                self.elapsed = Date().timeIntervalSince(self.startDate) - self.pausedTotal
+                let now = Date().timeIntervalSince(self.startDate) - self.pausedTotal
+                self.tape.advance(to: now)
+                // Angkanya hanya menampilkan detik; tidak perlu menggambar ulang notch dua kali per detik.
+                if Int(now) != Int(self.elapsed) { self.elapsed = now }
             }
         }
     }
@@ -1064,7 +1146,6 @@ final class RecorderModel: ObservableObject {
 
         isPaused = false
         pauseBegan = nil
-        meter.value = 0
 
         // Tab browser: minta ekstensi berhenti; hasilnya datang lewat handleTabFinished.
         if let session = tabSession {
@@ -1135,7 +1216,6 @@ final class RecorderModel: ObservableObject {
         invalidateTimers()
         isPaused = false
         pauseBegan = nil
-        meter.value = 0
 
         let session = tabSession
         tabSession = nil
@@ -1219,8 +1299,6 @@ final class RecorderModel: ObservableObject {
 
     /// Selesai (tersimpan, batal, atau gagal): kembali ke halaman awal dengan pilihan kosong.
     func finishToIdle() {
-        levels = [:]
-        meter.value = 0
         activeAnnotationTarget = .none
         activeAnnotationDisplayID = nil
         annotation.deactivate(clearStrokes: true)

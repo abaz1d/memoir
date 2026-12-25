@@ -35,7 +35,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private var micInputs: [ObjectIdentifier: AVAssetWriterInput] = [:]
     private var micWriterInputs: [AVAssetWriterInput] = []
     private let pauses = PauseTracker()
+    /// Hanya untuk mendeteksi "bicara tapi masih mute".
     private let audioMeter = CaptureAudioMeter()
+    private let systemMeter = CaptureAudioMeter()
+    private let micMeter = CaptureAudioMeter()
     /// UID mic pilihan untuk sumber `.video` / `.audio` (nil = default sistem). Diisi sebelum `start`.
     var preferredMicUID: String?
     private var writer: AVAssetWriter?
@@ -47,15 +50,24 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     /// Dipanggil bila stream berhenti sendiri (jendela ditutup, izin dicabut, dll).
     var onInterrupted: (() -> Void)?
-    /// Level suara 0...1 (puncak semua sumber), dikirim ±30x per detik. Dipanggil dari antrean capture.
-    var onLevel: ((Float) -> Void)?
+    /// Level suara 0...1 untuk pita dua jalur: suara Mac/aplikasi, dan mic (senyap saat mute).
+    /// Dikirim ±30x per detik dari antrean capture.
+    var onSystemLevel: ((Float) -> Void)?
+    var onMicLevel: ((Float) -> Void)?
     /// Gambar kecil dari video yang sedang direkam (±7 fps saat tutup, 30 fps saat terbuka), untuk PiP.
     var onPreview: ((CGImage) -> Void)?
     /// true = Anda terdeteksi bicara (>1 detik) padahal mic sedang mute; false = sudah berhenti / unmute.
     var onMutedSpeech: ((Bool) -> Void)?
     private var previewAt: CFAbsoluteTime = 0
     private var previewInterval: CFAbsoluteTime = 0.14
-    private let ciContext = CIContext(options: [.cacheIntermediates: false])
+    private var previewWidth = CaptureEngine.collapsedPreviewWidth
+    /// PiP saat notch tertutup hanya selebar 36 pt.
+    private static let collapsedPreviewWidth: CGFloat = 144
+    /// Frame video terakhir, untuk menggambar ulang pratinjau yang lebih tajam saat panel dibuka
+    /// (layar yang diam tidak mengirim frame baru).
+    private var lastPixels: CVPixelBuffer?
+    /// Dibuat saat pertama dipakai: konteks GPU-nya tidak perlu ada selama Memoir menganggur.
+    private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
     private var annotationSnapshot = AnnotationSnapshot.empty
     private var pixelBufferPool: CVPixelBufferPool?
     private var poolSize: (Int, Int) = (0, 0)
@@ -65,8 +77,19 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         lock.lock(); muted = value; lock.unlock()
     }
 
-    func setPreviewHighRate(_ high: Bool) {
-        lock.lock(); previewInterval = high ? 0 : 0.14; lock.unlock()
+    /// Pratinjau dibuat seukuran yang benar-benar tampil: kecil & jarang saat notch tertutup, tajam & mulus saat terbuka.
+    func setPreviewDetail(expanded: Bool, large: Bool) {
+        let width: CGFloat = expanded ? (large ? 560 : 400) : Self.collapsedPreviewWidth
+        lock.lock()
+        let grew = width > previewWidth
+        previewWidth = width
+        previewInterval = expanded ? 0 : 0.14
+        lock.unlock()
+        guard grew else { return }
+        queue.async {
+            guard let pixels = self.lastPixels else { return }
+            self.sendPreview(pixels)
+        }
     }
 
     func setAnnotations(_ snapshot: AnnotationSnapshot) {
@@ -90,10 +113,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         stopping = false
         pauses.reset()
         audioMeter.reset()
+        systemMeter.reset()
+        micMeter.reset()
         previewAt = 0
         pixelBufferPool = nil
         poolSize = (0, 0)
         cachedWindowFrame = nil
+        queue.sync { lastPixels = nil }
 
         var micDevices: [AVCaptureDevice] = []
         var filter: SCContentFilter?
@@ -220,6 +246,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
         return await withCheckedContinuation { (cont: CheckedContinuation<URL?, Never>) in
             queue.async {
+                self.lastPixels = nil
                 guard let writer = self.writer else { cont.resume(returning: nil); return }
                 self.writer = nil
                 let inputs = [self.videoInput, self.systemInput].compactMap { $0 } + self.micWriterInputs
@@ -266,15 +293,24 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     // MARK: - Preview PiP (selalu di `queue`)
 
     private func reportPreview(_ buffer: CMSampleBuffer) {
-        guard let onPreview, let pixels = CMSampleBufferGetImageBuffer(buffer) else { return }
+        guard onPreview != nil, let pixels = CMSampleBufferGetImageBuffer(buffer) else { return }
+        lastPixels = pixels
         lock.lock()
         let interval = previewInterval
         lock.unlock()
         let now = CFAbsoluteTimeGetCurrent()
         guard now - previewAt >= interval else { return }
         previewAt = now
+        sendPreview(pixels)
+    }
+
+    private func sendPreview(_ pixels: CVPixelBuffer) {
+        guard let onPreview else { return }
+        lock.lock()
+        let width = previewWidth
+        lock.unlock()
         var image = CIImage(cvPixelBuffer: pixels)
-        let scale = min(1, 560 / max(image.extent.width, 1))   // seukuran lebar preview expand (~514pt), tetap ringan
+        let scale = min(1, width / max(image.extent.width, 1))
         image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         if let cg = ciContext.createCGImage(image, from: image.extent) { onPreview(cg) }
     }
@@ -285,7 +321,9 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         lock.lock()
         let snapshot = annotationSnapshot
         lock.unlock()
-        guard snapshot.hasContent,
+        // Bubble kamera (CameraBubble.swift) ikut ditempel selama tampil di layar.
+        let camera = snapshot.target == .none ? nil : BubbleCamera.shared.overlay()
+        guard snapshot.hasContent || camera != nil,
               let srcBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
               let sourceBounds = resolveSourceBounds(for: snapshot.target),
               sourceBounds.width > 1, sourceBounds.height > 1 else {
@@ -342,6 +380,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                            height: CGFloat(height) / sourceBounds.height)
         for stroke in snapshot.allStrokes {
             AnnotationRenderer.draw(stroke, origin: sourceBounds.origin, scale: scale, in: ctx)
+        }
+        if let camera {
+            CameraOverlayRenderer.draw(camera, sourceBounds: sourceBounds,
+                                       videoSize: CGSize(width: width, height: height), in: ctx)
         }
 
         var formatDesc: CMVideoFormatDescription?
@@ -472,7 +514,7 @@ extension CaptureEngine: SCStreamOutput, SCStreamDelegate {
             append(composited, to: videoInput, isVideo: true)
             reportPreview(composited)
         case .audio:
-            audioMeter.report(sampleBuffer, onLevel: onLevel)
+            systemMeter.report(sampleBuffer, onLevel: onSystemLevel)
             append(sampleBuffer, to: systemInput, isVideo: false)
         default:
             break
@@ -481,6 +523,7 @@ extension CaptureEngine: SCStreamOutput, SCStreamDelegate {
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         guard !stopping else { return }
+        Log.capture.error("SCStream berhenti tak terduga: \(error.localizedDescription, privacy: .public)")
         onInterrupted?()
     }
 }
@@ -497,7 +540,7 @@ extension CaptureEngine: AVCaptureAudioDataOutputSampleBufferDelegate {
             _ = CMBlockBufferFillDataBytes(with: 0, blockBuffer: block, offsetIntoDestination: 0,
                                            dataLength: CMBlockBufferGetDataLength(block))
         }
-        audioMeter.report(sampleBuffer, onLevel: onLevel)
+        micMeter.report(sampleBuffer, onLevel: onMicLevel)
         append(sampleBuffer, to: micInputs[ObjectIdentifier(output)], isVideo: false)
     }
 }

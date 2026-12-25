@@ -19,6 +19,57 @@ private final class ZeroSafeAreaHostingView<Content: View>: NSHostingView<Conten
     override var safeAreaInsets: NSEdgeInsets { NSEdgeInsetsZero }
 }
 
+/// Area yang dianggap "kursor masih di panel".
+///
+/// Saat panel mengecil (pindah ke halaman yang lebih pendek), kursor yang diam bisa mendadak berada di luar.
+/// Area lama tetap dihitung sampai kursor masuk ke panel yang baru, atau benar-benar meninggalkan area lama itu.
+struct HoverRegion {
+    private var last: CGRect?
+    private var grace: CGRect?
+
+    mutating func contains(_ point: CGPoint, in rect: CGRect) -> Bool {
+        if let last, last != rect, last.contains(point) || grace?.contains(point) == true {
+            grace = grace?.union(last) ?? last
+        }
+        last = rect
+        if rect.contains(point) {
+            grace = nil
+            return true
+        }
+        if let grace, grace.contains(point) { return true }
+        grace = nil
+        return false
+    }
+
+    mutating func reset() {
+        last = nil
+        grace = nil
+    }
+}
+
+/// Bagian jendela notch yang benar-benar terisi: panel, lalu alat gambar dan dock di bawahnya.
+/// Jendelanya sendiri kotak transparan yang jauh lebih besar; di luar bagian ini klik harus sampai ke aplikasi lain.
+enum NotchHitArea {
+    static let dockWidth: CGFloat = 470
+    private static let margin: CGFloat = 4
+
+    /// Notch tertutup: apakah kursor cukup dekat sehingga perlu diperiksa teliti.
+    /// Hampir semua gerakan mouse terjadi jauh dari sini dan langsung diabaikan.
+    static func isNearCollapsed(_ point: CGPoint, top: CGPoint) -> Bool {
+        top.y - point.y <= 120 && abs(point.x - top.x) <= 320
+    }
+
+    /// `top` = tengah tepi atas layar. `ears` = lengkungan di kiri-kanan atas panel.
+    static func contains(_ point: CGPoint, top: CGPoint, panel: CGSize, ears: CGFloat = 20, dock: CGFloat) -> Bool {
+        let dx = abs(point.x - top.x)
+        let depth = top.y - point.y
+        guard depth >= -margin else { return false }
+        if depth <= ears { return dx <= panel.width / 2 + ears }
+        if depth <= panel.height + margin { return dx <= panel.width / 2 + margin }
+        return dock > 0 && depth <= panel.height + dock + margin && dx <= dockWidth / 2
+    }
+}
+
 /// Panel transparan yang menempel di notch. Saat kursor masuk ke area notch, menu melebar.
 @MainActor
 final class NotchController {
@@ -26,18 +77,31 @@ final class NotchController {
     private let panel: NotchPanel
     /// Timer cepat (60 ms): hanya saat panel terbuka, untuk menutup bila kursor keluar.
     private var fastTimer: Timer?
-    /// Timer cadangan (1 detik) saat tertutup, kalau-kalau event mouse terlewat.
+    /// Timer cadangan (±10 detik) saat tertutup, kalau-kalau event mouse terlewat.
     private var idleTimer: Timer?
     private var mouseMonitors: [Any] = []
     private var lastTick = Date.distantPast
     private var lastInside = Date.distantPast
     private var lastTopBarClickAt = Date.distantPast
     private var lastTopBarClickLoc = NSPoint.zero
-    private let panelSize = CGSize(width: 760, height: 800)
+    private let panelSize = CGSize(width: 860, height: 860)
     private let flash = ScreenFlash()
+    /// Dibuka lewat shortcut/menu: tetap terbuka sampai kursor sempat masuk ke panel.
+    private var heldOpen = false
+    /// Ditutup lewat shortcut/Esc: jangan langsung terbuka lagi selama kursor masih di notch.
+    private var suppressHover = false
+    /// Kapan kursor mulai singgah di notch tertutup. Terbuka setelah `hoverDelay`, supaya tidak terbuka tak sengaja.
+    private var hoverSince: Date?
+    private var hoverRegion = HoverRegion()
+    private let hoverDelay: TimeInterval = 0.2
+    private var messageSub: AnyCancellable?
+    private var peekTask: Task<Void, Never>?
+    private var handoffTask: Task<Void, Never>?
     private var topEdgeWindow: ScreenFlashWindow?
+    private let topEdgeState = TopEdgeAuraState()
     private var topEdgeHideTask: Task<Void, Never>?
     private var flashSub: AnyCancellable?
+    private var annotateSub: AnyCancellable?
     private var phaseSub: AnyCancellable?
     private var expandedSub: AnyCancellable?
     private let annotationController: AnnotationController
@@ -87,12 +151,25 @@ final class NotchController {
                 }
             }
 
+        // Selagi menggambar, kursor ada di atas kanvas Memoir sendiri yang tidak mengirim gerakannya ke pemantau
+        // mouse; posisinya diperiksa berkala supaya alat di notch tetap bisa diklik.
+        annotateSub = model.$isAnnotating
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.setFastTimer(self.model.expanded || self.model.isAnnotating)
+                    self.tick()
+                }
+            }
+
         expandedSub = model.$expanded
             .removeDuplicates()
             .sink { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
-                    self.syncTopEdgeAura(active: self.model.expanded)
+                    self.syncTopEdgeAura(active: self.model.expanded && self.model.panelGlow)
+                    CueCardController.shared.setCovered(self.model.expanded)
                 }
             }
 
@@ -131,10 +208,24 @@ final class NotchController {
             }
         }) { mouseMonitors.append(globalClick) }
 
-        let idle = Timer(timeInterval: 4.0, repeats: true) { [weak self] _ in
+        // Esc = tutup, ⌘1–6 = pindah halaman dock (saat panel notch menerima keyboard).
+        if let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
+            let handled = MainActor.assumeIsolated { self?.handleKey(event) ?? false }
+            return handled ? nil : event
+        }) { mouseMonitors.append(keys) }
+        model.onToggleNotch = { [weak self] in self?.toggleExpanded() }
+        CueCardController.shared.onShow = { [weak self] size in self?.morphIntoCue(size) ?? false }
+        CueCardController.shared.onReturn = { [weak self] size in self?.returnFromCue(size) }
+
+        // Pesan yang datang saat notch tertutup turun sebentar dari notch, lalu masuk lagi.
+        messageSub = model.$message.sink { [weak self] text in
+            Task { @MainActor in self?.peek(text) }
+        }
+
+        let idle = Timer(timeInterval: 10.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
-        idle.tolerance = 2.0
+        idle.tolerance = 5.0
         RunLoop.main.add(idle, forMode: .common)
         idleTimer = idle
     }
@@ -144,10 +235,16 @@ final class NotchController {
         flash.show(on: screen, belowWindowNumber: panel.windowNumber)
     }
 
-    /// Event gerak mouse bisa datang 60-120x per detik; cukup dicek maksimal ±30x per detik.
+    /// Event gerak mouse bisa datang 60-120x per detik. Saat notch tertutup, yang jauh dari notch dibuang di sini;
+    /// selagi terbuka cukup dicek maksimal ±30x per detik.
     private func mouseMoved() {
+        let collapsed = !model.expanded && !model.isAnnotating && !model.showsAnnotationTools
+        if collapsed, hoverSince == nil, !suppressHover, panel.ignoresMouseEvents, let screen,
+           !NotchHitArea.isNearCollapsed(NSEvent.mouseLocation,
+                                         top: CGPoint(x: screen.frame.midX, y: screen.frame.maxY)) { return }
         let now = Date()
-        guard now.timeIntervalSince(lastTick) >= 0.03 else { return }
+        // Di dekat notch tertutup tiap event dihitung, supaya gerakan terakhir saat kursor masuk tidak terlewat.
+        guard collapsed || now.timeIntervalSince(lastTick) >= 0.03 else { return }
         lastTick = now
         tick()
     }
@@ -166,6 +263,8 @@ final class NotchController {
         )
         let loc = NSEvent.mouseLocation
         guard topBarRect.contains(loc) else { return }
+        // Tombol pin & tutup ada di ujung kanan baris ini; klik di sana bukan penanda momen.
+        guard loc.x < topBarRect.maxX - NotchTopControls.width - 24 else { return }
         let now = Date()
         let interval = max(NSEvent.doubleClickInterval, 0.45)
         let withinTime = now.timeIntervalSince(lastTopBarClickAt) <= interval
@@ -179,11 +278,101 @@ final class NotchController {
         }
     }
 
-    private func setFastTimer(_ on: Bool) {
+    private func peek(_ text: String?) {
+        guard let text, !text.isEmpty, !model.expanded, !CueCardController.shared.isVisible else { return }
+        peekTask?.cancel()
+        model.peekMessage = Notice(message: text, files: model.lastFiles).peekText
+        peekTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.model.peekMessage = nil
+        }
+    }
+
+    /// Contekan dibuka dari panel: bentuk panel menyusut persis ke ukuran contekan, lalu bertukar dengannya.
+    private func morphIntoCue(_ shape: NotchHandoff) -> Bool {
+        guard model.expanded, model.phase != .waiting, model.phase != .countdown else { return false }
+        model.isPinned = false
+        suppressHover = true
+        model.notchHandoff = shape
+        setExpanded(false)
+        handoffTask?.cancel()
+        handoffTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 360_000_000)
+            guard !Task.isCancelled else { return }
+            // Contekan tampil di belakang dulu, baru panel notch melepas bentuknya.
+            CueCardController.shared.reveal()
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            guard !Task.isCancelled else { return }
+            self?.setHandoff(nil)
+        }
+        return true
+    }
+
+    /// Contekan ditutup: panel mengambil alih bentuknya di tempat yang sama, lalu mekar menjadi Beranda
+    /// (atau kontrol rekaman bila sedang merekam).
+    private func returnFromCue(_ shape: NotchHandoff) {
+        guard !model.expanded else { return }
+        handoffTask?.cancel()
+        setHandoff(shape)
+        if model.phase == .idle { model.selectDockTab(.home) }
+        handoffTask = Task { [weak self] in
+            // Satu-dua frame, supaya mekarnya berangkat dari ukuran contekan.
+            try? await Task.sleep(nanoseconds: 34_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.lastInside = Date()
+            self.suppressHover = false
+            self.setExpanded(true)
+            self.panel.makeKey()
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard !Task.isCancelled else { return }
+            self.setHandoff(nil)
+        }
+    }
+
+    private func setHandoff(_ shape: NotchHandoff?) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { model.notchHandoff = shape }
+    }
+
+    private func endHover() {
+        guard hoverSince != nil else { return }
+        hoverSince = nil
+        model.isNotchHovered = false
+        if !model.expanded { setFastTimer(false) }
+    }
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        guard event.window === panel, model.expanded else { return false }
+        if event.keyCode == 53 { // Esc
+            if panel.firstResponder is NSTextView {
+                panel.makeFirstResponder(nil)
+                return true
+            }
+            guard !model.isAnnotating, model.phase != .waiting, model.phase != .countdown else { return false }
+            toggleExpanded()
+            return true
+        }
+        guard model.phase == .idle,
+              event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .capsLock]) == .command,
+              let number = event.charactersIgnoringModifiers.flatMap({ Int($0) }),
+              let tab = DockTab(rawValue: number - 1) else { return false }
+        withAnimation(Motion.spring) { model.selectDockTab(tab) }
+        return true
+    }
+
+    private func setIgnoresMouse(_ value: Bool) {
+        if panel.ignoresMouseEvents != value { panel.ignoresMouseEvents = value }
+    }
+
+    private func setFastTimer(_ wanted: Bool) {
+        let on = wanted || model.isAnnotating
         if on, fastTimer == nil {
             let timer = Timer(timeInterval: 0.06, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.tick() }
+                MainActor.assumeIsolated { self?.tick() }
             }
+            timer.tolerance = 0.015
             RunLoop.main.add(timer, forMode: .common)
             fastTimer = timer
         } else if !on {
@@ -256,7 +445,7 @@ final class NotchController {
         window.sharingType = .none
         window.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)
         window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        window.contentView = ZeroSafeAreaHostingView(rootView: TopEdgeAuraView(model: model, cornerRadius: cornerRadius))
+        window.contentView = ZeroSafeAreaHostingView(rootView: TopEdgeAuraView(state: topEdgeState, cornerRadius: cornerRadius))
         return window
     }
 
@@ -267,24 +456,59 @@ final class NotchController {
     private func tick() {
         guard let screen else { return }
         var size = model.expanded ? model.expandedSize : model.collapsedSize
-        if !model.expanded { size.height = max(size.height, 6) }
+        size.height = model.expanded ? size.height + model.dockExtent : max(size.height, 6)
         var rect = NSRect(x: screen.frame.midX - size.width / 2,
                           y: screen.frame.maxY - size.height,
                           width: size.width, height: size.height + 4)
         if model.expanded { rect = rect.insetBy(dx: -14, dy: -14) }
 
-        if rect.contains(NSEvent.mouseLocation) {
+        let mouse = NSEvent.mouseLocation
+        let inside = model.expanded ? hoverRegion.contains(mouse, in: rect) : rect.contains(mouse)
+        let pressed = NSEvent.pressedMouseButtons != 0
+        if !inside { suppressHover = false }
+
+        if model.expanded {
+            // Menyeret rekaman keluar: panel dibuat tembus supaya file bisa dilepas di aplikasi di belakangnya.
+            if !pressed { model.isDraggingRecording = false }
+            // Di luar bagian yang terlihat, klik diteruskan. Tarikan yang dimulai dari panel tidak diputus di tengah jalan.
+            if NotchHitArea.contains(mouse, top: CGPoint(x: screen.frame.midX, y: screen.frame.maxY),
+                                     panel: model.expandedSize, dock: model.dockExtent) {
+                setIgnoresMouse(false)
+            } else if !pressed || model.isDraggingRecording {
+                setIgnoresMouse(true)
+            }
+        } else {
+            // Mode klik: panel hanya menerima klik saat kursor tepat di notch.
+            // Alat gambar di kiri-kanan notch selalu bisa diklik.
+            setIgnoresMouse(!((model.openOnClick || model.showsAnnotationTools) && inside))
+        }
+
+        if inside {
             lastInside = Date()
-            if !model.expanded, NSEvent.pressedMouseButtons == 0 { setExpanded(true) }
-        } else if model.expanded,
-                  !shouldKeepOpen,
+            heldOpen = false
+            // Selagi menggambar hanya notch-nya sendiri yang membuka panel; kiri-kanannya berisi tombol.
+            let opens = !model.showsAnnotationTools
+                || (model.hasNotch && abs(mouse.x - screen.frame.midX) < model.notchSize.width / 2)
+            if !opens { endHover() }
+            if opens, !model.expanded, !suppressHover, !pressed, model.notchHandoff == nil, !QuitController.shared.isVisible {
+                if let since = hoverSince {
+                    if !model.openOnClick, Date().timeIntervalSince(since) >= hoverDelay { setExpanded(true) }
+                } else {
+                    hoverSince = Date()
+                    model.isNotchHovered = true
+                    setFastTimer(true)
+                }
+            }
+        } else if !model.expanded {
+            endHover()
+        } else if !shouldKeepOpen,
                   Date().timeIntervalSince(lastInside) > 0.4 {
             setExpanded(false)
         }
     }
 
     private var shouldKeepOpen: Bool {
-        if model.isPinned { return true }
+        if model.isPinned || heldOpen { return true }
         if model.isChoosingFolder { return true }
         if model.phase == .waiting || model.phase == .countdown { return true }
         if NSEvent.pressedMouseButtons != 0 { return true }
@@ -296,113 +520,39 @@ final class NotchController {
     func toggleExpanded() {
         let next = !model.expanded
         if next { lastInside = Date() } else { model.isPinned = false }
+        heldOpen = next
+        suppressHover = !next
         setExpanded(next)
+        // Terima keyboard (Esc, ⌘1–6) tanpa mengaktifkan aplikasi Memoir.
+        if next { panel.makeKey() }
     }
 
     private func setExpanded(_ value: Bool) {
         // Saat tertutup, klik diteruskan ke aplikasi di bawahnya.
         panel.ignoresMouseEvents = !value
+        if !value { heldOpen = false }
+        hoverSince = nil
+        hoverRegion.reset()
+        model.isNotchHovered = false
+        if value {
+            peekTask?.cancel()
+            model.peekMessage = nil
+        }
         if !value, panel.firstResponder is NSTextView {
             panel.makeFirstResponder(nil)
         }
         setFastTimer(value)
         // Cermin ditutup saat notch menutup, supaya kamera tidak menyala lagi tanpa sengaja.
         if !value, model.showingMirror { model.showingMirror = false }
-        if value, model.phase == .idle, !model.showingLibrary, !model.showingSettings {
+        // Beranda menyegarkan isinya sendiri saat tampil (lihat HomePanel).
+        if value, model.phase == .idle, !model.showingLibrary, !model.showingHome {
             if model.mode == .tab { model.refreshSources() }
             if model.mode == .voiceMemo { model.refreshMics(syncPreview: false) }
         }
-        withAnimation(Motion.spring) {
+        withAnimation(value ? Motion.open : Motion.close) {
             model.expanded = value
         }
-    }
-}
-
-private final class ScreenFlashWindow: NSWindow {
-    // Agar jendela kilatan 1 layar penuh tidak digeser ke bawah menu bar/notch oleh macOS.
-    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
-}
-
-/// Kilatan border gradasi 1 layar penuh saat menandai momen (z-index di bawah kontainer notch, tidak ikut terekam).
-@MainActor
-final class ScreenFlash {
-    private var window: ScreenFlashWindow?
-    private var token = 0
-
-    func show(on screen: NSScreen, belowWindowNumber notchWindowNumber: Int) {
-        token += 1
-        let current = token
-        let topRadius = NotchController.screenTopCornerRadius(for: screen)
-        let bottomRadius: CGFloat = 0
-        let content = ScreenFlashView(topRadius: topRadius, bottomRadius: bottomRadius)
-
-        let window = self.window ?? makeWindow(rootView: content)
-        if let hosting = window.contentView as? ZeroSafeAreaHostingView<ScreenFlashView> {
-            hosting.rootView = content
-        }
-        self.window = window
-        window.setFrame(screen.frame, display: true)
-        window.alphaValue = 0
-        window.order(.below, relativeTo: notchWindowNumber)
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.12
-            window.animator().alphaValue = 1
-        }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 900_000_000)
-            guard let self, self.token == current else { return }
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.45
-                window.animator().alphaValue = 0
-            }, completionHandler: nil)
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            guard self.token == current else { return }
-            window.orderOut(nil)
-            self.window = nil
-        }
-    }
-
-    private func makeWindow(rootView: ScreenFlashView) -> ScreenFlashWindow {
-        let window = ScreenFlashWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        window.ignoresMouseEvents = true
-        window.isReleasedWhenClosed = false
-        window.sharingType = .none
-        window.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
-        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
-        window.contentView = ZeroSafeAreaHostingView(rootView: rootView)
-        return window
-    }
-}
-
-private struct ScreenFlashView: View {
-    let topRadius: CGFloat
-    let bottomRadius: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion)) { ctx in
-            let now = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
-            let angle = Angle.radians(NotchAuraBackground.cycleAngle(now, period: 6.5))
-            let gradient = AngularGradient(gradient: NotchAuraBackground.outerGradient,
-                                           center: UnitPoint(x: 0.5, y: 0.48),
-                                           angle: angle)
-            let borderShape = UnevenRoundedRectangle(topLeadingRadius: topRadius,
-                                                     bottomLeadingRadius: bottomRadius,
-                                                     bottomTrailingRadius: bottomRadius,
-                                                     topTrailingRadius: topRadius,
-                                                     style: .continuous)
-            ZStack {
-                borderShape
-                    .strokeBorder(gradient, lineWidth: 10)
-                    .blur(radius: 8)
-                    .opacity(0.6)
-                borderShape
-                    .strokeBorder(gradient, lineWidth: 4)
-            }
-        }
-        .ignoresSafeArea()
+        // Langsung disesuaikan dengan letak kursor, tanpa menunggu putaran berikutnya.
+        if value { tick() }
     }
 }

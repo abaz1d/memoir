@@ -286,6 +286,11 @@ struct NotchView: View {
         .animation(.easeOut(duration: 0.2), value: model.mutedSpeech)
     }
 
+    private var collapsedTape: some View {
+        TapeView(tape: model.tape, solo: model.activeMode == .voiceMemo,
+                 active: model.phase == .recording && !model.isPaused, fps: 15)
+    }
+
     private var collapsedStatusLabel: some View {
         Group {
             if let mark = model.markFlash {
@@ -339,16 +344,16 @@ struct NotchView: View {
             Group {
                 switch model.phase {
                 case .idle:
-                    if model.showingSettings {
-                        SettingsPanel(model: model).transition(.opacity)
-                    } else if model.showingLibrary {
-                        libraryContent.transition(.opacity)
+                    if model.showingLibrary {
+                        LibraryPanel(model: model).transition(Motion.page)
                     } else if model.showingMirror {
                         MirrorPanel(model: model)
                             .id(model.mirrorOpenID)
-                            .transition(.opacity)
+                            .transition(Motion.page)
+                    } else if model.showingHome {
+                        HomePanel(model: model).transition(Motion.page)
                     } else {
-                        idleContent.transition(.opacity)
+                        idleContent.transition(Motion.page)
                     }
                 case .countdown: countdownContent
                 case .waiting: waitingContent

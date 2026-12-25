@@ -360,52 +360,92 @@ private struct TopScreenEdgeShape: Shape {
     }
 }
 
+/// Keadaan yang dibutuhkan pendar tepi layar. Terpisah dari `RecorderModel` supaya jendelanya tidak ikut
+/// digambar ulang tiap kali ada hal lain yang berubah (waktu rekaman, thumbnail, dan sebagainya).
+@MainActor
+final class TopEdgeAuraState: ObservableObject {
+    @Published var active = false
+    @Published var marked = false
+}
+
 /// Pendar aura di sepanjang tepi atas layar (kiri & kanan panel notch) agar menyambung ke tepi kiri/kanan layar.
 struct TopEdgeAuraView: View {
-    @ObservedObject var model: RecorderModel
+    @ObservedObject var state: TopEdgeAuraState
     var cornerRadius: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settled = false
+    /// Ledakan warna awal sudah selesai memudar: lapisannya dilepas supaya tidak ikut diburamkan tiap frame.
+    @State private var burstDone = false
     @State private var settleTask: Task<Void, Never>?
 
-    private var active: Bool { model.expanded }
-    private var markFlash: Bool { model.markFlash != nil }
+    private var active: Bool { state.active }
+    private var markFlash: Bool { state.marked }
+
+    /// Digambar seperempat ukuran lalu diperbesar, sama seperti pendar notch: hasilnya memang buram,
+    /// tapi piksel yang diburamkan tiap frame tinggal ±1/16.
+    private static let shrink: CGFloat = 0.25
+    private static let bleed: CGFloat = 14
 
     var body: some View {
-        let edgeShape = TopScreenEdgeShape(cornerRadius: cornerRadius)
+        GeometryReader { geo in glow(width: geo.size.width) }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .onAppear {
+                if active && !reduceMotion { scheduleSettle() }
+            }
+            .onChange(of: active) { _, next in
+                settleTask?.cancel()
+                if next {
+                    if !reduceMotion { scheduleSettle() }
+                } else {
+                    settleTask = Task {
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        guard !Task.isCancelled else { return }
+                        settled = false
+                        burstDone = false
+                    }
+                }
+            }
+    }
+
+    private func glow(width: CGFloat) -> some View {
+        let shrink = Self.shrink
+        let edgeShape = TopScreenEdgeShape(cornerRadius: cornerRadius * shrink)
         let edgeHeight = max(cornerRadius + 16, 26)
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active || reduceMotion)) { ctx in
+        return TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active || reduceMotion)) { ctx in
             let p = NotchAuraBackground.PhaseMetrics(date: ctx.date,
                                                      reduceMotion: reduceMotion,
                                                      settled: settled,
                                                      markFlash: markFlash)
-            let outerStroke = StrokeStyle(lineWidth: 16, lineCap: .round, lineJoin: .round)
-            let innerStroke = StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round)
+            let outerStroke = StrokeStyle(lineWidth: 16 * shrink, lineCap: .round, lineJoin: .round)
+            let innerStroke = StrokeStyle(lineWidth: 5 * shrink, lineCap: .round, lineJoin: .round)
             let center = UnitPoint(x: p.cxOuter, y: 2.8)
 
             ZStack {
-                edgeShape
-                    .stroke(AngularGradient(gradient: NotchAuraBackground.outerGradient,
-                                            center: center,
-                                            angle: .radians(p.spinOuter)),
-                            style: outerStroke)
-                    .blur(radius: 14)
-                    .opacity(active ? p.outerOpacity * p.burstOpacity : 0)
+                if !burstDone {
+                    edgeShape
+                        .stroke(AngularGradient(gradient: NotchAuraBackground.outerGradient,
+                                                center: center,
+                                                angle: .radians(p.spinOuter)),
+                                style: outerStroke)
+                        .blur(radius: 14 * shrink)
+                        .opacity(active ? p.outerOpacity * p.burstOpacity : 0)
 
-                edgeShape
-                    .stroke(AngularGradient(gradient: NotchAuraBackground.outerGradient,
-                                            center: center,
-                                            angle: .radians(p.spinInner)),
-                            style: innerStroke)
-                    .blur(radius: 4.5)
-                    .opacity(active ? p.innerOpacity * p.burstOpacity : 0)
+                    edgeShape
+                        .stroke(AngularGradient(gradient: NotchAuraBackground.outerGradient,
+                                                center: center,
+                                                angle: .radians(p.spinInner)),
+                                style: innerStroke)
+                        .blur(radius: 4.5 * shrink)
+                        .opacity(active ? p.innerOpacity * p.burstOpacity : 0)
+                }
 
                 edgeShape
                     .stroke(AngularGradient(gradient: NotchAuraBackground.settledOuterGradient,
                                             center: center,
                                             angle: .radians(p.spinOuter)),
                             style: outerStroke)
-                    .blur(radius: 14)
+                    .blur(radius: 14 * shrink)
                     .opacity(active ? p.outerOpacity * p.calmOpacity : 0)
 
                 edgeShape
@@ -413,10 +453,15 @@ struct TopEdgeAuraView: View {
                                             center: center,
                                             angle: .radians(p.spinInner)),
                             style: innerStroke)
-                    .blur(radius: 4.5)
+                    .blur(radius: 4.5 * shrink)
                     .opacity(active ? p.innerOpacity * p.calmOpacity : 0)
             }
-            .frame(height: edgeHeight)
+            .frame(width: max(width * shrink, 1), height: edgeHeight * shrink)
+            .padding(Self.bleed)
+            .drawingGroup()
+            .scaleEffect(1 / shrink, anchor: .top)
+            .offset(y: -Self.bleed / shrink)
+            .frame(width: width, height: edgeHeight, alignment: .top)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .mask {
                 // Pertahankan penuh di tepi atas layar, lalu meluruh halus di ujung lengkungan sudut kiri/kanan.

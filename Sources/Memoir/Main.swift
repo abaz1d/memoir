@@ -43,6 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: .memoirOpenSetupWizard, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.openSetupWizard() }
         }
+        NotificationCenter.default.addObserver(forName: .memoirOpenSettings, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.openSettings() }
+        }
         if !Prefs.bool(SetupWizardController.completedKey) {
             openSetupWizard()
         }
@@ -84,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toggle.target = self
         let folder = menu.addItem(withTitle: L10n.menuOpenFolder, action: #selector(openFolder), keyEquivalent: "o")
         folder.target = self
+        let settings = menu.addItem(withTitle: L10n.menuSettings, action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
         let setup = menu.addItem(withTitle: L10n.menuSetupWizard, action: #selector(openSetupWizard), keyEquivalent: "")
         setup.target = self
         menu.addItem(.separator())
@@ -91,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quitItem.target = self
         self.togglePanelItem = toggle
         self.openFolderItem = folder
+        self.settingsItem = settings
         self.setupWizardItem = setup
         self.quitItem = quitItem
         item.menu = menu
@@ -110,5 +116,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if setupWizard == nil { setupWizard = SetupWizardController(model: model) }
         setupWizard?.show()
     }
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func openSettings() {
+        if settingsWindow == nil { settingsWindow = SettingsWindowController(model: model) }
+        settingsWindow?.show()
+    }
+    @objc private func quit() { QuitController.shared.ask(model) }
 }
