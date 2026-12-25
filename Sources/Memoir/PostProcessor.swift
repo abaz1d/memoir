@@ -28,9 +28,10 @@ enum PostProcessor {
         let asset = AVURLAsset(url: raw)
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
         let rawAudio = try await asset.loadTracks(withMediaType: .audio)
+        let extraAsset = extraAudio.map { AVURLAsset(url: $0) }
         let lateAudio: [AVAssetTrack]
-        if let extraAudio {
-            lateAudio = (try? await AVURLAsset(url: extraAudio).loadTracks(withMediaType: .audio)) ?? []
+        if let extraAsset {
+            lateAudio = (try? await extraAsset.loadTracks(withMediaType: .audio)) ?? []
         } else {
             lateAudio = []
         }
@@ -47,11 +48,8 @@ enum PostProcessor {
         }
 
         // 1) Mix semua track audio jadi satu file AAC (track pertama = suara sumber, sisanya mic).
-        let audioOnly = AVMutableComposition()
-        let weighted = mixItems(system: Array(rawAudio.prefix(1)), mic: Array(rawAudio.dropFirst()),
-                                lateMic: lateAudio, lateShift: offset)
-        let mix = try await insertMixedAudioTracks(weighted, into: audioOnly)
-        try await exportM4A(audioOnly, to: mixURL, audioMix: mix)
+        try await mixAndExportM4A(system: Array(rawAudio.prefix(1)), mic: Array(rawAudio.dropFirst()),
+                                  lateMic: lateAudio, lateShift: offset, to: mixURL)
 
         // 2) Video asli (tanpa re-encode) + audio hasil mix -> .mp4
         let videoRange = try await video.load(.timeRange)
@@ -63,27 +61,27 @@ enum PostProcessor {
     /// .mov sementara (suara sumber + mic) -> satu .m4a. Gagal -> .mov mentah dipindah ke samping `final`.
     static func finalizeAudio(raw: URL, final: URL, extraAudio: URL? = nil, extraOffset: Double = 0) async -> URL {
         let fm = FileManager.default
-        let rawTracks = (try? await AVURLAsset(url: raw).loadTracks(withMediaType: .audio)) ?? []
+        let rawAsset = AVURLAsset(url: raw)
+        let rawTracks = (try? await rawAsset.loadTracks(withMediaType: .audio)) ?? []
+        let extraAsset = extraAudio.map { AVURLAsset(url: $0) }
         let lateTracks: [AVAssetTrack]
-        if let extraAudio {
-            lateTracks = (try? await AVURLAsset(url: extraAudio).loadTracks(withMediaType: .audio)) ?? []
+        if let extraAsset {
+            lateTracks = (try? await extraAsset.loadTracks(withMediaType: .audio)) ?? []
         } else {
             lateTracks = []
         }
         try? fm.removeItem(at: final)
-        if !lateTracks.isEmpty || (rawTracks.count > 1 && MixSettings.micGain != 1) {
-            let composition = AVMutableComposition()
+        if !lateTracks.isEmpty || rawTracks.count > 1 {
             let offset = CMTime(seconds: max(extraOffset, 0), preferredTimescale: 48_000)
-            let items = mixItems(system: Array(rawTracks.prefix(1)), mic: Array(rawTracks.dropFirst()),
-                                 lateMic: lateTracks, lateShift: offset)
-            var audioMix: AVAudioMix?
-            if await attempt("insertAudioTracks", { audioMix = try await insertMixedAudioTracks(items, into: composition) }),
-               await attempt("exportM4A", { try await exportM4A(composition, to: final, audioMix: audioMix) }) {
+            if await attempt("mixAndExportM4A", {
+                try await mixAndExportM4A(system: Array(rawTracks.prefix(1)), mic: Array(rawTracks.dropFirst()),
+                                          lateMic: lateTracks, lateShift: offset, to: final)
+            }) {
                 try? fm.removeItem(at: raw)
                 if let extraAudio { try? fm.removeItem(at: extraAudio) }
                 return final
             }
-        } else if !rawTracks.isEmpty, await attempt("exportAudio", { try await exportAudio(rawTracks, to: final, mix: rawTracks.count > 1) }) {
+        } else if !rawTracks.isEmpty, await attempt("exportAudio", { try await exportAudio(rawTracks, to: final, mix: false) }) {
             try? fm.removeItem(at: raw)
             return final
         }
@@ -97,7 +95,8 @@ enum PostProcessor {
     /// `base` = folder + nama dasar tanpa ekstensi. Selalu mengembalikan minimal satu file.
     static func finalizeMemo(raw: URL, base: URL, names: [String], output: MemoOutput) async -> [URL] {
         var results: [URL] = []
-        let tracks = (try? await AVURLAsset(url: raw).loadTracks(withMediaType: .audio)) ?? []
+        let rawAsset = AVURLAsset(url: raw)
+        let tracks = (try? await rawAsset.loadTracks(withMediaType: .audio)) ?? []
 
         if tracks.count == 1 {
             let url = withSuffix(base, " (memo).m4a")
@@ -134,14 +133,23 @@ enum PostProcessor {
     /// Kalau bisa, keduanya digabung jadi satu .mp4; kalau tidak, disimpan berdampingan.
     /// `micOffset`: berapa detik mic mulai merekam setelah rekaman tab dimulai.
     static func finalizeTab(tab: URL?, ext: String, mic: URL?, micOffset: Double, base: URL) async -> [URL] {
+        // AVURLAsset menolak membuka ekstensi .part dari bridge, jadi ubah dulu ke ekstensi aslinya.
+        let typedTab = normalizeTabExtension(tab, ext: ext)
         // Mic terpisah diekspor dulu, sebelum file mic dihapus oleh proses penggabungan.
         var stem: URL?
         if MixSettings.keepMicStem, let mic {
             stem = await exportMicStem(raw: nil, extraAudio: mic, to: withSuffix(base, " (mic).m4a"))
         }
-        var files = await finalizeTabCore(tab: tab, ext: ext, mic: mic, micOffset: micOffset, base: base)
+        var files = await finalizeTabCore(tab: typedTab, ext: ext, mic: mic, micOffset: micOffset, base: base)
         if let stem, !files.contains(stem) { files.append(stem) }
         return files
+    }
+
+    private static func normalizeTabExtension(_ tab: URL?, ext: String) -> URL? {
+        guard let tab, !ext.isEmpty, tab.pathExtension.lowercased() != ext.lowercased() else { return tab }
+        let dest = tab.deletingPathExtension().appendingPathExtension(ext)
+        try? FileManager.default.removeItem(at: dest)
+        return (try? FileManager.default.moveItem(at: tab, to: dest)) != nil ? dest : tab
     }
 
     private static func finalizeTabCore(tab: URL?, ext: String, mic: URL?, micOffset: Double, base: URL) async -> [URL] {
@@ -180,7 +188,8 @@ enum PostProcessor {
         }
         if let mic {
             let dest = withSuffix(base, " (mic).m4a")
-            let tracks = (try? await AVURLAsset(url: mic).loadTracks(withMediaType: .audio)) ?? []
+            let micAsset = AVURLAsset(url: mic)
+            let tracks = (try? await micAsset.loadTracks(withMediaType: .audio)) ?? []
             if !tracks.isEmpty, await attempt("exportAudio", { try await exportAudio(tracks, to: dest, mix: tracks.count > 1) }) {
                 try? fm.removeItem(at: mic)
                 results.append(dest)
@@ -192,7 +201,8 @@ enum PostProcessor {
     }
 
     private static func mergeTab(tab: URL, mic: URL, micOffset: Double, mixURL: URL, final: URL) async throws {
-        guard let video = try await AVURLAsset(url: tab).loadTracks(withMediaType: .video).first else { throw Failure() }
+        let tabAsset = AVURLAsset(url: tab)
+        guard let video = try await tabAsset.loadTracks(withMediaType: .video).first else { throw Failure() }
         // 1) Suara tab + mic dicampur jadi satu AAC.
         try await mixTabAudio(tab: tab, mic: mic, micOffset: micOffset, to: mixURL)
         // 2) Video tab (tanpa re-encode) + audio campuran -> .mp4
@@ -203,14 +213,32 @@ enum PostProcessor {
 
     /// Campur suara tab + mic (mic digeser `micOffset` detik, sesuai jeda mulainya) jadi satu .m4a.
     private static func mixTabAudio(tab: URL, mic: URL?, micOffset: Double, to url: URL) async throws {
-        let tabAudio = try await AVURLAsset(url: tab).loadTracks(withMediaType: .audio)
+        let tabAsset = AVURLAsset(url: tab)
+        let tabAudio = try await tabAsset.loadTracks(withMediaType: .audio)
+        let micAsset = mic.map { AVURLAsset(url: $0) }
         var micAudio: [AVAssetTrack] = []
-        if let mic { micAudio = try await AVURLAsset(url: mic).loadTracks(withMediaType: .audio) }
+        if let micAsset { micAudio = try await micAsset.loadTracks(withMediaType: .audio) }
         guard !(tabAudio + micAudio).isEmpty else { throw Failure() }
 
-        let composition = AVMutableComposition()
         let offset = CMTime(seconds: max(micOffset, 0), preferredTimescale: 48_000)
-        let items = mixItems(system: tabAudio, mic: [], lateMic: micAudio, lateShift: offset)
+        try await mixAndExportM4A(system: tabAudio, mic: [], lateMic: micAudio, lateShift: offset, to: url)
+    }
+
+    /// Gabungkan suara sumber dan mic; bila terdeteksi bocoran speaker pada mic, redam otomatis.
+    private static func mixAndExportM4A(system: [AVAssetTrack], mic: [AVAssetTrack],
+                                        lateMic: [AVAssetTrack], lateShift: CMTime, to url: URL) async throws {
+        do {
+            if try await AudioBleedSuppressor.mixIfBleedDetected(
+                system: system, mic: mic, lateMic: lateMic,
+                lateShift: lateShift, micGain: MixSettings.micGain, to: url
+            ) {
+                return
+            }
+        } catch {
+            Log.post.error("bleed-suppressor fallback ke mix standar: \(error.localizedDescription, privacy: .public)")
+        }
+        let composition = AVMutableComposition()
+        let items = mixItems(system: system, mic: mic, lateMic: lateMic, lateShift: lateShift)
         let mix = try await insertMixedAudioTracks(items, into: composition)
         try await exportM4A(composition, to: url, audioMix: mix)
     }
@@ -290,13 +318,15 @@ enum PostProcessor {
     /// Simpan suara mic saja (tanpa penguatan) sebagai .m4a terpisah. Di .mov mentah, track pertama
     /// adalah suara sumber dan dilewati. nil bila tidak ada track mic atau ekspornya gagal.
     static func exportMicStem(raw: URL?, extraAudio: URL?, extraOffset: Double = 0, to url: URL) async -> URL? {
+        let rawAsset = raw.map { AVURLAsset(url: $0) }
+        let extraAsset = extraAudio.map { AVURLAsset(url: $0) }
         var items: [MixItem] = []
-        if let raw {
-            let tracks = (try? await AVURLAsset(url: raw).loadTracks(withMediaType: .audio)) ?? []
+        if let rawAsset {
+            let tracks = (try? await rawAsset.loadTracks(withMediaType: .audio)) ?? []
             for track in tracks.dropFirst() { items.append((track, .zero, 1)) }
         }
-        if let extraAudio {
-            let tracks = (try? await AVURLAsset(url: extraAudio).loadTracks(withMediaType: .audio)) ?? []
+        if let extraAsset {
+            let tracks = (try? await extraAsset.loadTracks(withMediaType: .audio)) ?? []
             let offset = CMTime(seconds: max(extraOffset, 0), preferredTimescale: 48_000)
             for track in tracks { items.append((track, offset, 1)) }
         }
@@ -362,7 +392,8 @@ enum PostProcessor {
 
     private static func muxVideo(_ video: AVAssetTrack, range videoRange: CMTimeRange, videoAt: CMTime,
                                  audioFrom mixURL: URL, to final: URL) async throws {
-        guard let mixTrack = try await AVURLAsset(url: mixURL).loadTracks(withMediaType: .audio).first else {
+        let mixAsset = AVURLAsset(url: mixURL)
+        guard let mixTrack = try await mixAsset.loadTracks(withMediaType: .audio).first else {
             throw Failure()
         }
         let mixRange = try await mixTrack.load(.timeRange)
