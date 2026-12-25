@@ -9,7 +9,7 @@ private final class AnnotationCanvasPanel: NSPanel {
 }
 
 /// Mengelola jendela overlay layar penuh transparan untuk corat-coret (dipakai saat idle maupun rekam macOS).
-/// Seluruh kontrol alat & warnanya berada langsung sebagai dropdown di dalam card Notch.
+/// Kontrol alat & warnanya menyatu dengan notch (lihat AnnotationBar.swift).
 @MainActor
 final class AnnotationController {
     private let model: RecorderModel

@@ -132,8 +132,12 @@ final class NotchController {
         flashSub = model.$markFlash
             .removeDuplicates()
             .sink { [weak self] mark in
-                guard mark != nil else { return }
-                Task { @MainActor in self?.flashScreen() }
+                let marked = mark != nil
+                Task { @MainActor in
+                    guard let self else { return }
+                    if self.topEdgeState.marked != marked { self.topEdgeState.marked = marked }
+                    if marked { self.flashScreen() }
+                }
             }
 
         // Saat menunggu konfirmasi browser atau hitung mundur berjalan, notch tetap terbuka;
@@ -143,6 +147,8 @@ final class NotchController {
             .sink { [weak self] _ in
                 Task { @MainActor in
                     guard let self else { return }
+                    // Cahaya penanda momen disiapkan di awal, supaya tanda pertama langsung muncul.
+                    if self.model.phase == .recording, let screen = self.screen { self.flash.prepare(on: screen) }
                     if self.model.phase == .waiting || self.model.phase == .countdown {
                         if !self.model.expanded { self.setExpanded(true) }
                     } else {
@@ -182,10 +188,11 @@ final class NotchController {
         // (global = di aplikasi lain, local = di jendela Memoir sendiri).
         let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: events, handler: { [weak self] _ in
-            Task { @MainActor in self?.mouseMoved() }
+            // Pemantau event selalu dipanggil di main thread: tanpa membuat Task baru untuk tiap gerakan mouse.
+            MainActor.assumeIsolated { self?.mouseMoved() }
         }) { mouseMonitors.append(global) }
         if let local = NSEvent.addLocalMonitorForEvents(matching: events, handler: { [weak self] event in
-            Task { @MainActor in self?.mouseMoved() }
+            MainActor.assumeIsolated { self?.mouseMoved() }
             return event
         }) { mouseMonitors.append(local) }
         if let click = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { [weak self] event in
@@ -193,6 +200,13 @@ final class NotchController {
             let count = event.clickCount
             Task { @MainActor in
                 guard let self, winNum == self.panel.windowNumber else { return }
+                if !self.model.expanded {
+                    if self.model.openOnClick, !self.model.showsAnnotationTools {
+                        self.lastInside = Date()
+                        self.setExpanded(true)
+                    }
+                    return
+                }
                 self.handleTopBarClick(clickCount: count)
             }
             return event
@@ -382,11 +396,20 @@ final class NotchController {
     }
 
     /// Layar ber-notch (layar bawaan MacBook) bila ada; kalau tidak, layar utama.
+    /// Disimpan karena dibaca di tiap `tick`; dicari ulang hanya saat susunan layar berubah.
     private var screen: NSScreen? {
+        if let cachedScreen { return cachedScreen }
+        cachedScreen = Self.findScreen()
+        return cachedScreen
+    }
+    private var cachedScreen: NSScreen?
+
+    private static func findScreen() -> NSScreen? {
         NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens.first
     }
 
     private func layout() {
+        cachedScreen = nil
         guard let screen else { return }
         let top = screen.safeAreaInsets.top
         if top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
@@ -412,7 +435,7 @@ final class NotchController {
                            height: stripHeight)
         window.setFrame(frame, display: true)
         if let hosting = window.contentView as? ZeroSafeAreaHostingView<TopEdgeAuraView> {
-            hosting.rootView = TopEdgeAuraView(model: model, cornerRadius: corner)
+            hosting.rootView = TopEdgeAuraView(state: topEdgeState, cornerRadius: corner)
         }
     }
 
@@ -421,12 +444,14 @@ final class NotchController {
         topEdgeHideTask = nil
         if active {
             guard let screen else { return }
+            topEdgeState.active = true
             let corner = Self.screenTopCornerRadius(for: screen)
             let window = topEdgeWindow ?? makeTopEdgeWindow(cornerRadius: corner)
             topEdgeWindow = window
             layoutTopEdgeWindow(on: screen)
             window.order(.below, relativeTo: panel.windowNumber)
         } else if let window = topEdgeWindow {
+            topEdgeState.active = false
             topEdgeHideTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 240_000_000)
                 guard !Task.isCancelled, let self, !self.model.expanded else { return }

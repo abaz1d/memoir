@@ -244,9 +244,13 @@ final class Bridge: @unchecked Sendable {
 
     private func readLoop(_ conn: Connection) {
         while let data = Frame.read(conn.fd) {
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let type = object["type"] as? String else { continue }
-            handle(type, object, conn)
+            // Thread ini hidup selama Chrome tersambung dan tidak punya run loop yang mengosongkan objek sementara.
+            // Tanpa pool per pesan, sisa JSON dari setiap pesan bisa menumpuk di RAM sampai sambungannya putus.
+            autoreleasepool {
+                guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let type = object["type"] as? String else { return }
+                handle(type, object, conn)
+            }
         }
         close(conn.fd)
 
@@ -255,7 +259,10 @@ final class Bridge: @unchecked Sendable {
             let lost = capture?.fd == conn.fd ? capture?.requestID : nil
             return (conn.bundleID, mergedTabs(conn.bundleID), mergedWindows(conn.bundleID), lost)
         }
-        if let lostCapture { finishCapture(requestID: lostCapture, error: L10n.bridgeDisconnectedError) }
+        if let lostCapture {
+            Log.bridge.error("koneksi bridge terputus saat merekam: \(lostCapture, privacy: .public)")
+            finishCapture(requestID: lostCapture, error: L10n.bridgeDisconnectedError)
+        }
         if !bundle.isEmpty { onTabs?(bundle, remainingTabs, remainingWins) }
     }
 

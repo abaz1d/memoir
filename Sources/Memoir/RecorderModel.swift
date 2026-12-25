@@ -53,7 +53,10 @@ final class RecorderModel: ObservableObject {
         }
     }
     @Published var phase: Phase = .idle {
-        didSet { updateMicPreview() }
+        didSet {
+            updateMicPreview()
+            if phase != .waiting { ToolbarGuide.shared.hide() }
+        }
     }
     /// Online: rekam suara saja (tanpa video & tanpa PiP).
     @Published var audioOnly = Prefs.bool("memoir.audioOnly") {
@@ -128,7 +131,6 @@ final class RecorderModel: ObservableObject {
         }
     }
     var mirrorOpenID = 0
-    private var settingsAutoPinned = false
     private var mirrorAutoPinned = false
 
     private func updateAutoPin(active: Bool, flag: inout Bool) {

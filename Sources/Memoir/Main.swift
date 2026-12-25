@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             statusItem = nil
             togglePanelItem = nil
             openFolderItem = nil
+            settingsItem = nil
             setupWizardItem = nil
             quitItem = nil
         }
@@ -109,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateMenuTitles() {
         togglePanelItem?.title = L10n.menuTogglePanel
         openFolderItem?.title = L10n.menuOpenFolder
+        settingsItem?.title = L10n.menuSettings
         setupWizardItem?.title = L10n.menuSetupWizard
         quitItem?.title = L10n.menuQuit
     }

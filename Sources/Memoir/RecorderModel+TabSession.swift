@@ -178,9 +178,11 @@ extension RecorderModel {
         }
         invalidateTimers()
         phase = .saving
-        meter.value = 0
 
         Task {
+            if let error, !error.isEmpty {
+                Log.bridge.error("rekaman tab selesai dengan catatan: \(error, privacy: .public)")
+            }
             let mic = await engine.stop()
             let files = await PostProcessor.finalizeTab(tab: file, ext: ext, mic: mic, micOffset: micOffset, base: session.base)
             tabSession = nil

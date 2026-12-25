@@ -88,11 +88,14 @@ extension RecorderModel {
             return parts.last == "User Data" ? parts[0] : (parts.last ?? dir)
         }
         let conns = bridge.connectionSummary
-        bridgeInfo = [
+        let info = [
             L10n.bridgeRegisteredLine(names),
             L10n.bridgeListeningLine(bridge.isListening),
             L10n.bridgeConnectedLine(conns),
         ]
+        if bridgeInfo != info { bridgeInfo = info }
+        let links = bridge.links
+        if browserLinks != links { browserLinks = links }
     }
 
     /// Tab milik aplikasi ini + kunci yang dipakai bridge. Kalau bridge tidak tahu browser mana yang
@@ -294,7 +297,9 @@ extension RecorderModel {
     func refreshThumbnails(force: Bool = false) {
         guard #available(macOS 14.0, *) else { return }
         guard expanded, phase == .idle else { return }
-        guard force || Date().timeIntervalSince(thumbsAt) > 5.0 else { return }
+        // Di Beranda gambarnya hampir tidak tampil, jadi cukup disegarkan sesekali.
+        let maxAge: TimeInterval = showingHome ? 60 : 5
+        guard force || Date().timeIntervalSince(thumbsAt) > maxAge else { return }
         thumbsAt = Date()
         thumbTask?.cancel()
         let displays = self.displays
@@ -783,12 +788,17 @@ extension RecorderModel {
             return
         }
 
-        if !isMicPreviewActive { isMicPreviewActive = true }
+        if !isMicPreviewActive {
+            isMicPreviewActive = true
+            previewTape.reset()
+            previewTapeStart = CFAbsoluteTimeGetCurrent()
+        }
         micMonitor.start(deviceID: targetID) { [weak self] raw in
             Task { @MainActor [weak self] in
                 guard let self, self.isMicPreviewActive else { return }
                 let cur = self.micPreviewLevel.value
                 self.micPreviewLevel.value = raw >= cur ? raw : max(raw, cur * 0.72)
+                self.previewTape.push(raw, lane: .mic, at: CFAbsoluteTimeGetCurrent() - self.previewTapeStart)
             }
         }
     }

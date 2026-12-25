@@ -87,6 +87,9 @@ struct Pulse: ViewModifier {
 /// Satu sumber untuk semua animasi notch, supaya geraknya fluid & memantul seragam.
 enum Motion {
     static let spring = Animation.spring(response: 0.34, dampingFraction: 0.76)
+    /// Buka: sedikit melewati ukuran akhir lalu mengendap. Tutup: lebih cepat, tanpa pantulan.
+    static let open = Animation.spring(response: 0.36, dampingFraction: 0.8)
+    static let close = Animation.spring(response: 0.3, dampingFraction: 0.95)
 
     /// Isi panel: muncul halus mengikuti container, hilang cepat tanpa delay terpisah agar sublayer SwiftUI tidak pernah tertinggal di opacity 0.
     static let panelContent = AnyTransition.asymmetric(
@@ -113,6 +116,8 @@ struct NotchAuraBackground: View {
     var markFlash: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settled = false
+    /// Ledakan warna awal sudah selesai memudar: lapisannya dilepas supaya tidak ikut diburamkan tiap frame.
+    @State private var burstDone = false
     @State private var settleTask: Task<Void, Never>?
 
     // Palet Gemini & 4 warna inti Google Sparkle.
@@ -199,25 +204,27 @@ struct NotchAuraBackground: View {
                 // Render aura di resolusi 0.25x dalam buffer Metal tersendiri lalu upscale 4x (blur tetap halus, ringan di GPU).
                 // Memakai fill + stroke agar lengkungan telinga atas (`topRadius`) juga memancarkan pendar penuh sampai tepi atas layar.
                 ZStack {
-                    auraLayer(shape: smallShape,
-                              gradient: Self.outerGradient,
-                              center: UnitPoint(x: p.cxOuter, y: p.cyOuter),
-                              angle: p.spinOuter,
-                              scaleX: 1.002 + 0.003 * p.waveOuter,
-                              scaleY: 1.002 + 0.003 * p.waveOuter,
-                              strokeWidth: 2.2,
-                              blur: 2.7,
-                              opacity: active ? p.outerOpacity * p.burstOpacity : 0)
+                    if !burstDone {
+                        auraLayer(shape: smallShape,
+                                  gradient: Self.outerGradient,
+                                  center: UnitPoint(x: p.cxOuter, y: p.cyOuter),
+                                  angle: p.spinOuter,
+                                  scaleX: 1.002 + 0.003 * p.waveOuter,
+                                  scaleY: 1.002 + 0.003 * p.waveOuter,
+                                  strokeWidth: 2.2,
+                                  blur: 2.7,
+                                  opacity: active ? p.outerOpacity * p.burstOpacity : 0)
 
-                    auraLayer(shape: smallShape,
-                              gradient: Self.outerGradient,
-                              center: UnitPoint(x: p.cxInner, y: p.cyInner),
-                              angle: p.spinInner,
-                              scaleX: 1.001 + 0.002 * p.waveInner,
-                              scaleY: 1.001 + 0.002 * p.waveInner,
-                              strokeWidth: 0.9,
-                              blur: 0.95,
-                              opacity: active ? p.innerOpacity * p.burstOpacity : 0)
+                        auraLayer(shape: smallShape,
+                                  gradient: Self.outerGradient,
+                                  center: UnitPoint(x: p.cxInner, y: p.cyInner),
+                                  angle: p.spinInner,
+                                  scaleX: 1.001 + 0.002 * p.waveInner,
+                                  scaleY: 1.001 + 0.002 * p.waveInner,
+                                  strokeWidth: 0.9,
+                                  blur: 0.95,
+                                  opacity: active ? p.innerOpacity * p.burstOpacity : 0)
+                    }
 
                     auraLayer(shape: smallShape,
                               gradient: Self.settledOuterGradient,
@@ -289,6 +296,7 @@ struct NotchAuraBackground: View {
                     try? await Task.sleep(nanoseconds: 250_000_000)
                     guard !Task.isCancelled else { return }
                     settled = false
+                    burstDone = false
                 }
             }
         }
@@ -323,6 +331,9 @@ struct NotchAuraBackground: View {
             withAnimation(.easeInOut(duration: 1.3)) {
                 settled = true
             }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            burstDone = true
         }
     }
 
@@ -473,23 +484,6 @@ struct TopEdgeAuraView: View {
             }
         }
         .animation(.easeOut(duration: active ? 0.30 : 0.16).delay(active ? 0.07 : 0), value: active)
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .onAppear {
-            if active && !reduceMotion { scheduleSettle() }
-        }
-        .onChange(of: active) { _, next in
-            settleTask?.cancel()
-            if next {
-                if !reduceMotion { scheduleSettle() }
-            } else {
-                settleTask = Task {
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                    guard !Task.isCancelled else { return }
-                    settled = false
-                }
-            }
-        }
     }
 
     private func scheduleSettle() {
@@ -498,6 +492,9 @@ struct TopEdgeAuraView: View {
             try? await Task.sleep(nanoseconds: 900_000_000)
             guard !Task.isCancelled, active else { return }
             withAnimation(.easeInOut(duration: 1.3)) { settled = true }
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            burstDone = true
         }
     }
 }

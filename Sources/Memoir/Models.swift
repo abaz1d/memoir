@@ -202,6 +202,8 @@ enum Browsers {
     /// Folder data browser berbasis Chromium (relatif ke ~/Library/Application Support).
     static let chromiumAppSupportDirs: [String] = chromiumEntries.flatMap(\.appSupportDirs)
     static let chromiumBundleIDs: [String] = chromiumEntries.map(\.prefix)
+    /// Browser tempat Memoir bisa mendaftarkan diri, jadi ekstensinya bisa tersambung.
+    static let extensionBundleIDs: [String] = chromiumEntries.filter { !$0.appSupportDirs.isEmpty }.map(\.prefix)
 
     static func matches(_ bundleID: String) -> Bool {
         prefixes.contains { bundleID.hasPrefix($0) }
