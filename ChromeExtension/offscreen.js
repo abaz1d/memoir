@@ -1,6 +1,6 @@
 // Offscreen document: tempat MediaRecorder berjalan (service worker tidak punya akses media).
 // Rekaman dipotong per detik dan tiap potongan langsung dikirim ke Memoir lewat background,
-// jadi tidak menumpuk di memori. Untuk rekaman video, gambar kecil (PiP) dikirim 2x per detik.
+// jadi tidak menumpuk di memori. Untuk rekaman video, gambar kecil (PiP) ikut dikirim berkala.
 
 // MP4 (H.264 + AAC) dicoba dulu supaya Memoir bisa menggabungkannya dengan mic.
 const VIDEO_MIMES = [
@@ -12,10 +12,11 @@ const VIDEO_MIMES = [
 ];
 const AUDIO_MIMES = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
 
-// Preview untuk PiP di notch: seukuran lebar panel (~514pt), tetap ringan di ~10 fps.
-const PREVIEW_WIDTH = 480;
+// Preview untuk PiP di notch. Terbuka: seukuran lebar panel (~514pt), ~10 fps.
+// Tertutup: gambarnya hanya selebar 36pt, jadi cukup kecil dan jarang.
+const PREVIEW_OPEN = { width: 480, interval: 100 };
+const PREVIEW_CLOSED = { width: 144, interval: 400 };
 const PREVIEW_QUALITY = 0.62;
-const PREVIEW_INTERVAL_MS = 100;
 const LEVEL_INTERVAL_MS = 120;
 
 /** Resolusi rekaman (tinggi maksimum) -> lebar maksimum & bitrate. */
@@ -30,9 +31,13 @@ let stream = null;
 let audioCtx = null;
 let previewTimer = null;
 let previewVideo = null;
+let previewSize = PREVIEW_OPEN; // aplikasi versi lama tidak mengirim previewDetail: tetap seperti semula
+let drawPreview = null;         // menggambar & mengirim satu gambar, dipakai lagi saat notch dibuka
 let levelTimer = null;
 let levelTick = null; // fungsi pengukur level, dipakai lagi saat lanjut dari jeda
 let armed = null;     // { requestId, audioOnly, source, mime } saat menunggu countdown di notch
+let stopRequested = false;
+let stopError = null;
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.target !== 'offscreen') return;
@@ -53,7 +58,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return;
   }
   if (msg.type === 'abort') abort();
-  if (msg.type === 'stop') stop();
+  if (msg.type === 'stop') {
+    stopRequested = true;
+    stop();
+  }
+  if (msg.type === 'previewDetail') setPreviewOpen(!!msg.open);
   // Jeda dari notch Memoir: bagian yang dijeda tidak masuk ke rekaman.
   // Saat dijeda, level suara tidak dikirim (gelombang di notch juga diam).
   if (msg.type === 'pause' && recorder?.state === 'recording') {
@@ -114,16 +123,30 @@ async function start(streamId, requestId, audioOnly, maxHeight, deferStart) {
       })
       .catch((err) => console.error('[Memoir] chunk', err));
   };
+  recorder = rec;
+  stopRequested = false;
+  stopError = null;
+  previewSize = PREVIEW_OPEN;
+  rec.onerror = (e) => {
+    stopError = e?.error?.message || 'MediaRecorder error';
+    console.error('[Memoir] MediaRecorder error:', stopError);
+  };
   rec.onstop = () => {
+    const err = stopError;
     cleanup();
     chain = chain
-      .then(() => chrome.runtime.sendMessage({ target: 'background', type: 'done', requestId, mime }))
+      .then(() => chrome.runtime.sendMessage({ target: 'background', type: 'done', requestId, mime, error: err || undefined }))
       .catch((err) => console.error('[Memoir] done', err));
   };
 
-  // Tab ditutup -> stream berakhir -> rekaman disimpan (atau dibatalkan bila masih hitung mundur).
+  // Tab ditutup / di-discard -> stream berakhir -> rekaman disimpan (atau dibatalkan bila masih hitung mundur).
   stream.getTracks().forEach((t) => t.addEventListener('ended', () => {
     if (recorder && recorder.state !== 'inactive') {
+      if (!stopRequested && !stopError) {
+        stopError = /^id\b/i.test(navigator.language || '')
+          ? 'Tab ditutup, di-discard, atau dihentikan browser.'
+          : 'Tab was closed, discarded, or stopped by the browser.';
+      }
       stop();
     } else if (armed?.requestId === requestId) {
       abort();
@@ -131,7 +154,6 @@ async function start(streamId, requestId, audioOnly, maxHeight, deferStart) {
     }
   }));
 
-  recorder = rec;
   if (deferStart) {
     armed = { requestId, audioOnly, source, mime };
     return mime;
@@ -202,21 +224,39 @@ function startPreview(requestId) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
 
-  previewTimer = setInterval(() => {
-    if (recorder?.state === 'paused') return;
+  drawPreview = () => {
     const v = previewVideo;
     if (!v || !v.videoWidth) return;
-    const h = Math.round((PREVIEW_WIDTH * v.videoHeight) / v.videoWidth);
-    if (canvas.width !== PREVIEW_WIDTH || canvas.height !== h) {
-      canvas.width = PREVIEW_WIDTH;
+    const w = previewSize.width;
+    const h = Math.round((w * v.videoHeight) / v.videoWidth);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
       canvas.height = h;
     }
-    ctx.drawImage(v, 0, 0, PREVIEW_WIDTH, h);
+    ctx.drawImage(v, 0, 0, w, h);
     const url = canvas.toDataURL('image/jpeg', PREVIEW_QUALITY);
     chrome.runtime
       .sendMessage({ target: 'background', type: 'preview', requestId, data: url.slice(url.lastIndexOf(',') + 1) })
       .catch(() => {});
-  }, PREVIEW_INTERVAL_MS);
+  };
+  startPreviewLoop();
+}
+
+function startPreviewLoop() {
+  clearInterval(previewTimer);
+  previewTimer = setInterval(() => {
+    if (recorder?.state !== 'paused') drawPreview?.();
+  }, previewSize.interval);
+}
+
+/** Notch dibuka atau ditutup. Saat dibuka, gambar tajam langsung dikirim (juga ketika rekaman dijeda). */
+function setPreviewOpen(open) {
+  const next = open ? PREVIEW_OPEN : PREVIEW_CLOSED;
+  if (previewSize === next) return;
+  previewSize = next;
+  if (!drawPreview) return;
+  startPreviewLoop();
+  if (open) drawPreview();
 }
 
 function stop() {
@@ -228,6 +268,7 @@ function cleanup() {
   levelTick = null;
   clearInterval(previewTimer);
   previewTimer = null;
+  drawPreview = null;
   if (previewVideo) previewVideo.srcObject = null;
   previewVideo = null;
   stream?.getTracks().forEach((t) => t.stop());
