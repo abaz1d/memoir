@@ -92,9 +92,9 @@ final class WhisperPromptTests: XCTestCase {
     }
 
     func testVocabularyIsNormalisedAndAppended() {
-        let prompt = WhisperModelSpec.prompt(vocabulary: "Traspac,\nSvelte, ")
+        let prompt = WhisperModelSpec.prompt(vocabulary: "Acme,\nDocker, ")
         XCTAssertTrue(prompt.hasPrefix(WhisperModelSpec.basePrompt))
-        XCTAssertTrue(prompt.hasSuffix("Nama dan istilah yang sering disebut: Traspac, Svelte."))
+        XCTAssertTrue(prompt.hasSuffix("Nama dan istilah yang sering disebut: Acme, Docker."))
     }
 
     func testVocabularyIsClamped() {
