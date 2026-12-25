@@ -14,9 +14,25 @@ Perekam meeting untuk macOS yang hidup di notch MacBook. Arahkan kursor ke notch
 - **Audio Mac**: hanya audio internal Mac (tanpa mic, tanpa video) ke `.m4a`.
 - **Voice Memo**: satu atau beberapa mic ke `.m4a` (gabung / terpisah / keduanya), dengan jeda.
 - **Cermin**: pratinjau kamera depan cepat dari notch sebelum masuk meeting (tidak direkam).
+- **Bubble kamera**: kamera melayang di atas semua jendela (termasuk app layar penuh). Geser untuk memindah
+  (menempel rapi ke tepi layar), klik dua kali untuk ganti ukuran, cubit trackpad untuk ukuran bebas, klik kanan
+  untuk bentuk (lingkaran/kotak), cermin, dan pilihan kamera (bawaan, USB, iPhone). Selama tampil, bubble ikut
+  terekam di mode Layar penuh, Aplikasi, dan Jendela, di posisi yang sama dengan di layar. Bila Anda merekam satu
+  jendela dan bubble ada di luar jendela itu, bubble ditaruh di posisi relatif layarnya (pojok kanan-bawah layar
+  = pojok kanan-bawah video). Belum ikut di mode Tab browser.
+- **Contekan**: teleprompter yang tumbuh dari notch, tepat di bawah kamera. Buka `.txt`, `.md`, `.rtf`, `.docx`,
+  `.doc`, `.odt`, `.html`, atau `.pdf` (atau seret file ke panelnya), atau tulis langsung. Baris yang dibaca terang,
+  baris lain redup. Kontrol (mulai/jeda, kecepatan, ukuran huruf) muncul saat kursor di atasnya. Bisa dipakai sambil
+  merekam: arahkan kursor ke notch untuk kontrol rekam, dan contekan kembali setelahnya. Shortcut `⌃⌥C`.
+  Tidak pernah ikut rekaman Memoir, dan disembunyikan dari aplikasi berbagi layar sejauh macOS mengizinkan.
 - **Penanda momen (Marker)**: tandai detik penting selama merekam untuk melompat cepat saat memutar ulang.
+- **Beranda**: kartu sumber, rekam tatap muka, volume mic, rekaman terakhir, dan progres transkrip.
+- **Dock** di bawah panel untuk pindah halaman (Beranda, Online, Offline, Rekaman, Kamera; ⌘1–5) dan alat cepat.
+  Pengaturan (⌘6, jendela terpisah), pin, dan tutup ada di kanan atas panel.
+  `⌃⌥Space` membuka/menutup notch dari mana saja, `Esc` menutup. Bisa juga diatur agar notch terbuka dengan klik.
+- **Bagikan**: seret kartu rekaman ke aplikasi lain, atau kirim lewat AirDrop.
 - **Mute / unmute mic** kapan pun selama merekam.
-- Indikator merah + durasi + gelombang suara di samping notch selama merekam.
+- Indikator merah + durasi + gelombang suara di samping notch selama merekam. Gelombang atas = suara rapat, bawah = suara Anda.
 - **Transkrip offline** (berbasis `whisper.cpp`, model `whisper-large-v3-turbo-q8_0`, bahasa Indonesia + kosakata khusus):
   tombol gelembung teks di kartu rekaman. Model diunduh otomatis sekali saat pertama dipakai, berjalan di Mac ini,
   maksimal 2 antrean bersamaan. Hasilnya bisa dibaca sambil memutar rekaman (klik satu baris untuk lompat),
@@ -73,9 +89,9 @@ Notch Memoir ──pilih tab──▶ Memoir ──socket lokal──▶ memoir-
   dan mendaftarkannya sebagai native messaging host di setiap browser Chromium yang terpasang.
 - Chrome menjalankan `memoir-bridge` saat ekstensi aktif. Program itu hanya meneruskan pesan ke
   Memoir lewat `~/Library/Application Support/Memoir/bridge.sock`.
-- Saat Anda memilih tab dan menekan **Mulai Rekam**, Chrome menampilkan konfirmasi
-  **"Rekam tab ini?"**. Konfirmasi ini wajib: Chrome tidak mengizinkan aplikasi lain memulai
-  perekaman tab tanpa klik dari Anda di ekstensi.
+- Chrome tidak mengizinkan aplikasi lain merekam tab tanpa izin langsung dari Anda. Pertama kali merekam sebuah
+  tab, Memoir meredupkan jendela Chrome dan menyorot ikon ekstensinya: klik sekali, atau tekan `⌥⇧M`.
+  Setelah itu tab yang sama bisa direkam lagi tanpa klik, sampai tabnya ditutup atau pindah situs.
 
 ## Catatan
 
@@ -93,10 +109,24 @@ Notch Memoir ──pilih tab──▶ Memoir ──socket lokal──▶ memoir-
 | `Bridge.swift` | Sambungan ke ekstensi Chrome: socket lokal, relay, pendaftaran native host |
 | `NotchController.swift` | Panel di notch + deteksi hover |
 | `NotchView.swift` | UI SwiftUI (pemilih sumber, mic, status rekam) |
+| `HomePanel.swift` | Beranda dan tombol kanan atas (pengaturan, pin, tutup) |
+| `PanelKit.swift` | Kontrol bersama panel: kapsul, segmen, tombol ikon, kartu pilihan |
+| `Waveform.swift` | Membaca gelombang rekaman (disimpan di Caches) + gambarnya |
+| `SettingsWindow.swift` | Jendela Pengaturan |
+| `AnnotationBar.swift` | Alat gambar yang menyatu dengan notch: di sela dock, di kontrol rekaman, dan di kiri-kanan notch |
+| `QuitPanel.swift` | Konfirmasi keluar yang turun dari notch |
+| `Tip.swift` | Tooltip sendiri; tetap tampil saat Memoir tidak aktif |
+| `Notice.swift` | Kartu pesan status (tersimpan, peringatan, kabar) |
+| `MarkFlash.swift` | Efek cahaya saat menandai momen |
+| `LevelTape.swift` | Riwayat level dua jalur + gambar pita gelombangnya |
+| `DockBar.swift` | Dock di bawah panel, AirDrop, buka saat login |
 | `RecorderModel.swift` | State dan alur rekam (termasuk alur rekam tab) |
 | `CaptureEngine.swift` | ScreenCaptureKit + mic + penulisan file |
 | `PostProcessor.swift` | Mix audio + mic, bungkus ke `.mp4`, gabung rekaman tab |
 | `Transcriber.swift` | Transkrip: data + penyimpanan, penyusun baris, mesin Apple Speech (`SpeechEngine`) |
 | `RecorderModel+Transcript.swift` | Antrean transkrip (maks. 2 bersamaan), salin & simpan `.txt` |
 | `AudioDevices.swift` | Daftar mikrofon dari Core Audio |
+| `CameraBubble.swift` | Bubble kamera melayang + penempatan & komposit kameranya ke video |
+| `ToolbarGuide.swift` | Sorotan "klik ikon ini" di toolbar browser |
+| `CueCard.swift` | Contekan di bawah notch: pembaca dokumen, editor, gulir otomatis |
 | `ChromeExtension/` | Ekstensi Memoir Bridge |
