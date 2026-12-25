@@ -536,8 +536,8 @@ enum L10n {
         tr(id: "PENANDA · \(count)", en: "MARKERS · \(count)")
     }
     static var noMarkersHint: String {
-        tr(id: "Belum ada penanda. Saat merekam: klik dua kali baris atas notch, tombol bendera, atau ⌘⇧M.",
-           en: "No markers yet. While recording: double-click the top bar, click the flag button, or press ⌘⇧M.")
+        tr(id: "Belum ada penanda. Saat merekam: klik dua kali bagian kosong panel, tombol bendera, atau ⌘⇧M.",
+           en: "No markers yet. While recording: double-click any empty part of the panel, click the flag button, or press ⌘⇧M.")
     }
     static var trimHeader: String { tr(id: "POTONG", en: "TRIM") }
     static var trimStartLabel: String { tr(id: "Awal", en: "Start") }
@@ -644,8 +644,8 @@ enum L10n {
            en: "Flash the notch if you speak for over 1 second while muted.")
     }
     static var settingsMarkHint: String {
-        tr(id: "Tandai momen penting: klik dua kali baris atas notch, tombol bendera, atau ⌘⇧M.",
-           en: "Mark key moments: double-click the top bar of the notch, click the flag button, or press ⌘⇧M.")
+        tr(id: "Tandai momen penting: klik dua kali bagian kosong panel, tombol bendera, atau ⌘⇧M.",
+           en: "Mark key moments: double-click any empty part of the panel, click the flag button, or press ⌘⇧M.")
     }
     static var settingsShortcutsSection: String {
         tr(id: "Shortcut global", en: "Global Shortcuts")

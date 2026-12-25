@@ -176,7 +176,7 @@ struct NotchView: View {
                         removal: .opacity.animation(.easeOut(duration: 0.1))))
             }
 
-            // Klik dua kali di baris notch (dari ping sampai kecepatan internet) saat merekam = tandai momen.
+            // Klik dua kali di baris notch atau bagian kosong panel saat merekam = tandai momen.
             // Penanganan klik dilakukan oleh monitor .leftMouseDown di NotchController agar selalu responsif meski panel tidak aktif.
             if model.expanded && model.phase == .recording {
                 Color.black.opacity(0.01)

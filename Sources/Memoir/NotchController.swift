@@ -82,8 +82,8 @@ final class NotchController {
     private var mouseMonitors: [Any] = []
     private var lastTick = Date.distantPast
     private var lastInside = Date.distantPast
-    private var lastTopBarClickAt = Date.distantPast
-    private var lastTopBarClickLoc = NSPoint.zero
+    private var lastMarkClickAt = Date.distantPast
+    private var lastMarkClickLoc = NSPoint.zero
     private let panelSize = CGSize(width: 860, height: 860)
     private let flash = ScreenFlash()
     /// Dibuka lewat shortcut/menu: tetap terbuka sampai kursor sempat masuk ke panel.
@@ -207,7 +207,7 @@ final class NotchController {
                     }
                     return
                 }
-                self.handleTopBarClick(clickCount: count)
+                self.handleMarkClick(clickCount: count)
             }
             return event
         }) { mouseMonitors.append(click) }
@@ -218,7 +218,7 @@ final class NotchController {
                 if self.panel.firstResponder is NSTextView {
                     self.panel.makeFirstResponder(nil)
                 }
-                self.handleTopBarClick(clickCount: count)
+                self.handleMarkClick(clickCount: count)
             }
         }) { mouseMonitors.append(globalClick) }
 
@@ -263,32 +263,37 @@ final class NotchController {
         tick()
     }
 
-    /// Tangkap klik dua kali di baris atas (dari ping hingga speed monitor) saat merekam untuk menandai momen.
-    private func handleTopBarClick(clickCount: Int) {
+    /// Baris kontrol rekaman (48) beserta jaraknya ke tepi bawah panel.
+    private static let markExcludedBottom: CGFloat = 72
+
+    /// Klik dua kali di baris atas atau bagian panel yang kosong (kartu waktu, pita suara) saat merekam = tandai momen.
+    private func handleMarkClick(clickCount: Int) {
         guard model.expanded,
               model.phase == .recording,
               let screen else { return }
+        let size = model.expandedSize
         let topHeight = model.topInset + (model.hasNotch ? 4 : 2)
-        let topBarRect = NSRect(
-            x: screen.frame.midX - model.expandedSize.width / 2,
-            y: screen.frame.maxY - topHeight,
-            width: model.expandedSize.width,
-            height: topHeight
-        )
         let loc = NSEvent.mouseLocation
-        guard topBarRect.contains(loc) else { return }
-        // Tombol pin & tutup ada di ujung kanan baris ini; klik di sana bukan penanda momen.
-        guard loc.x < topBarRect.maxX - NotchTopControls.width - 24 else { return }
+        let panelRect = NSRect(x: screen.frame.midX - size.width / 2, y: screen.frame.maxY - size.height,
+                               width: size.width, height: size.height + 4)
+        guard panelRect.contains(loc) else { return }
+        if loc.y >= screen.frame.maxY - topHeight {
+            // Tombol pin & tutup ada di ujung kanan baris atas; klik di sana bukan penanda momen.
+            guard loc.x < panelRect.maxX - NotchTopControls.width - 24 else { return }
+        } else {
+            // Baris kontrol di bawah tidak ikut: klik beruntun di sana gampang meleset ke sela tombol.
+            guard loc.y > panelRect.minY + Self.markExcludedBottom, !HoverCursor.isOverControl(at: loc) else { return }
+        }
         let now = Date()
         let interval = max(NSEvent.doubleClickInterval, 0.45)
-        let withinTime = now.timeIntervalSince(lastTopBarClickAt) <= interval
-        let withinDist = hypot(loc.x - lastTopBarClickLoc.x, loc.y - lastTopBarClickLoc.y) <= 16
+        let withinTime = now.timeIntervalSince(lastMarkClickAt) <= interval
+        let withinDist = hypot(loc.x - lastMarkClickLoc.x, loc.y - lastMarkClickLoc.y) <= 16
         if (clickCount >= 2 && clickCount % 2 == 0) || (withinTime && withinDist) {
-            lastTopBarClickAt = .distantPast
+            lastMarkClickAt = .distantPast
             model.addMarker()
         } else {
-            lastTopBarClickAt = now
-            lastTopBarClickLoc = loc
+            lastMarkClickAt = now
+            lastMarkClickLoc = loc
         }
     }
 

@@ -22,6 +22,12 @@ enum HoverCursor {
     }
 }
 
+extension HoverCursor {
+    /// Apakah titik layar ini berada di atas tombol, slider, atau elemen lain yang bisa dipakai.
+    @MainActor
+    static func isOverControl(at point: NSPoint) -> Bool { HoverCursorCenter.shared.covers(point) }
+}
+
 extension View {
     /// Ganti bentuk kursor saat berada di atas elemen ini, juga ketika Memoir bukan aplikasi yang sedang aktif.
     func hoverCursor(_ cursor: HoverCursor, active: Bool = true) -> some View {
@@ -134,6 +140,14 @@ private final class HoverCursorCenter {
             .filter { $0.cursor != nil }
             .min { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }?
             .cursor?.nsCursor
+    }
+
+    /// Letaknya dicek ulang, bukan sekadar "pernah masuk", karena panel bisa berubah ukuran di bawah kursor yang diam.
+    func covers(_ point: NSPoint) -> Bool {
+        entries.compactMap(\.view).contains { view in
+            guard view.cursor != nil, let window = view.window else { return false }
+            return window.convertToScreen(view.convert(view.bounds, to: nil)).contains(point)
+        }
     }
 
     func refresh() {
