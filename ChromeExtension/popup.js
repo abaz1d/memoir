@@ -5,6 +5,7 @@ const ask = (type, extra = {}) => chrome.runtime.sendMessage({ target: 'backgrou
 const sendControl = (action, extra = {}) => ask('control', { action, ...extra });
 const close = () => window.close();
 const IS_ID = /^id\b/i.test(chrome.i18n?.getUILanguage?.() || navigator.language || '');
+document.documentElement.lang = IS_ID ? 'id' : 'en';
 const t = (id, en) => (IS_ID ? id : en);
 
 let timer = null;
@@ -51,8 +52,12 @@ const ICONS = {
     ['rect', { x: '14', y: '4', width: '4', height: '16', rx: '1', fill: 'currentColor', stroke: 'none' }],
   ],
   play: [['polygon', { points: '6 4 20 12 6 20 6 4', fill: 'currentColor', stroke: 'none' }]],
-  stop: [['rect', { x: '5', y: '5', width: '14', height: '14', rx: '2', fill: 'currentColor', stroke: 'none' }]],
+  stop: [['rect', { x: '5', y: '5', width: '14', height: '14', rx: '4', fill: 'currentColor', stroke: 'none' }]],
   pointer: [['polygon', { points: '5 3 19 12 12 13 9 20 5 3', fill: 'currentColor', stroke: 'none' }]],
+  globe: [
+    ['circle', { cx: '12', cy: '12', r: '9' }],
+    ['path', { d: 'M3 12h18M12 3c3 3 3.5 6 3.5 9s-.5 6-3.5 9c-3-3-3.5-6-3.5-9s.5-6 3.5-9Z' }],
+  ],
   pen: [['path', { d: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z' }]],
   rect: [['rect', { x: '4', y: '5', width: '16', height: '14', rx: '2' }]],
   arrow: [
@@ -98,55 +103,61 @@ function el(tag, cls, text) {
   return e;
 }
 
-function pill(kind, label) {
-  const p = el('span', `pill ${kind}`);
-  p.append(el('i'), document.createTextNode(label));
-  return p;
-}
-
-function tabCard(tab, tag) {
-  const card = el('div', 'tab');
+/** Tab yang (akan) direkam: ikon situs, judul, dan keterangan satu baris. */
+function source(tab, detail) {
+  const row = el('div', 'source');
+  const globe = () => {
+    const g = iconSvg('globe', 18);
+    g.setAttribute('class', 'globe');
+    return g;
+  };
   if (/^https?:/.test(tab.favIconUrl || '')) {
     const img = el('img');
     img.src = tab.favIconUrl;
     img.alt = '';
-    img.onerror = () => img.replaceWith(el('span', 'globe'));
-    card.append(img);
+    img.onerror = () => img.replaceWith(globe());
+    row.append(img);
   } else {
-    card.append(el('span', 'globe'));
+    row.append(globe());
   }
-  const text = el('div', 'text');
-  text.append(el('div', 'title', tab.title));
+  const words = el('div', 'words');
+  const title = el('div', 'title', tab.title);
+  title.title = tab.title;
+  const line = el('div', 'detail', detail);
+  words.append(title, line);
+  row.append(words);
+  return { row, line };
+}
+
+function kindOf(tab) {
   let host = '';
   try {
     host = new URL(tab.url).host;
   } catch {}
-  if (host) text.append(el('div', 'host', host));
-  if (tag) text.append(el('span', 'tag', tag));
-  card.append(text);
-  return card;
+  const kind = tab.audioOnly ? t('Suara saja', 'Audio only') : t('Video dan suara', 'Video and audio');
+  return host ? `${host} · ${kind}` : kind;
 }
 
-function view({ status, title, note, body = [], actions = [], wide = false }) {
+/** Ganti isi popup. `wide` = selebar baris kontrol rekaman. */
+function show(children, { wide = false } = {}) {
   clearInterval(timer);
   onControlUpdate = null;
-  document.body.classList.toggle('recording', !!wide);
-  app.replaceChildren();
-  const wrap = el('div', 'wrap');
+  document.body.classList.toggle('recording', wide);
+  const panel = el('div', 'panel');
+  panel.append(...children);
+  app.replaceChildren(panel);
+}
 
-  const top = el('div', 'top');
-  const brand = el('div', 'brand');
+/** Kartu keadaan: logo, judul, penjelasan; tombol di bawahnya. */
+function statusView({ title, notes = [], extra = [], actions = [] }) {
+  const card = el('section', 'card status');
   const logo = el('img');
-  logo.src = 'icons/icon32.png';
+  logo.src = 'icons/icon128.png';
   logo.alt = '';
-  brand.append(logo, document.createTextNode('Memoir'));
-  top.append(brand, status);
-  wrap.append(top);
-
-  if (title) wrap.append(el('h1', null, title));
-  if (note) wrap.append(el('p', 'note', note));
-  body.forEach((b) => wrap.append(b));
-
+  const words = el('div');
+  words.append(el('h1', null, title), ...notes.map((n) => el('p', null, n)));
+  card.append(logo, words);
+  const children = [card, ...extra];
   if (actions.length) {
     const row = el('div', 'actions');
     for (const a of actions) {
@@ -154,9 +165,15 @@ function view({ status, title, note, body = [], actions = [], wide = false }) {
       b.addEventListener('click', () => a.run(b));
       row.append(b);
     }
-    wrap.append(row);
+    children.push(row);
   }
-  app.append(wrap);
+  show(children);
+}
+
+function tabSection(tab) {
+  const card = el('section', 'card');
+  card.append(source(tab, kindOf(tab)).row);
+  return card;
 }
 
 function busy(button, label) {
@@ -168,71 +185,75 @@ function busy(button, label) {
 
 async function render() {
   const st = await ask('popupState');
-
-  if (st?.active?.armed) {
-    return view({
-      status: pill('wait', t('Hitung mundur', 'Countdown')),
-      title: t('Bersiap merekam tab ini', 'Preparing to record this tab'),
-      note: t('Hitung mundur sedang berjalan di notch Memoir.', 'Countdown is running in the Memoir notch.'),
-      body: [tabCard(st.active, st.active.audioOnly ? t('Suara saja', 'Audio only') : t('Video + suara', 'Video + audio'))],
-      actions: [
-        {
-          label: t('Batal', 'Cancel'),
-          run: async () => {
-            await ask('cancelArmed');
-            close();
-          },
-        },
-      ],
-    });
-  }
-
-  if (st?.active) {
-    renderRecording(st.active);
-    return;
-  }
-
-  if (st?.pending) {
-    return view({
-      status: pill('wait', t('Menunggu Anda', 'Waiting for you')),
-      title: t('Rekam tab ini?', 'Record this tab?'),
-      note: t('Diminta dari notch Memoir.', 'Requested from the Memoir notch.'),
-      body: [tabCard(st.pending, st.pending.audioOnly ? t('Suara saja', 'Audio only') : t('Video + suara', 'Video + audio'))],
-      actions: [
-        {
-          label: t('Batal', 'Cancel'),
-          run: async () => {
-            await ask('cancel');
-            close();
-          },
-        },
-        { label: t('Rekam', 'Record'), kind: 'primary', run: confirm },
-      ],
-    });
-  }
-
+  if (st?.active?.armed) return armedView(st.active);
+  if (st?.active) return recordingView(st.active);
+  if (st?.pending) return pendingView(st.pending);
   if (!st?.connected) return disconnectedView(st);
-
-  view({
-    status: pill('ok', t('Terhubung', 'Connected')),
+  statusView({
     title: t('Siap merekam', 'Ready to record'),
-    note: t(
-      'Pilih tab yang mau direkam dari notch Memoir di MacBook Anda. Setelah itu klik ikon ini, lalu Rekam.',
-      'Choose a tab to record from the Memoir notch on your Mac. Then click this icon and press Record.',
-    ),
+    notes: [
+      t(
+        'Pilih tab dari notch Memoir. Saat ikon ini berubah merah muda, klik sekali untuk mulai.',
+        'Choose a tab in the Memoir notch. When this icon turns pink, click it once to start.',
+      ),
+    ],
   });
 }
 
-function iconBtn(iconName, label, active, onClick) {
-  const b = el('button', `icon-btn${active ? ' on' : ''}`);
+function armedView(tab) {
+  statusView({
+    title: t('Hitung mundur berjalan', 'Counting down'),
+    notes: [t('Lihat angkanya di notch Memoir.', 'Watch the numbers in the Memoir notch.')],
+    extra: [tabSection(tab)],
+    actions: [
+      {
+        label: t('Batal', 'Cancel'),
+        run: async () => {
+          await ask('cancelArmed');
+          close();
+        },
+      },
+    ],
+  });
+}
+
+/** Jarang terlihat: selagi menunggu, klik pada ikon langsung merekam tanpa membuka popup ini. */
+function pendingView(tab) {
+  statusView({
+    title: t('Rekam tab ini?', 'Record this tab?'),
+    notes: [t('Diminta dari notch Memoir.', 'Requested from the Memoir notch.')],
+    extra: [tabSection(tab)],
+    actions: [
+      {
+        label: t('Batal', 'Cancel'),
+        run: async () => {
+          await ask('cancel');
+          close();
+        },
+      },
+      { label: t('Rekam', 'Record'), kind: 'primary', run: confirm },
+    ],
+  });
+}
+
+function iconBtn(iconName, label, on, onClick, { size = 16, cls = 'round' } = {}) {
+  const b = el('button', `${cls}${on ? ' on' : ''}`);
   b.title = label;
   b.setAttribute('aria-label', label);
-  b.append(iconSvg(iconName, 15));
+  if (on !== null) b.setAttribute('aria-pressed', String(!!on));
+  b.append(iconSvg(iconName, size));
   b.addEventListener('click', onClick);
   return b;
 }
 
-function renderRecording(active) {
+/** Isi baris diganti tiap keadaan berubah; fokus keyboard dikembalikan ke tombol yang sama. */
+function swap(slot, node) {
+  const index = [...slot.querySelectorAll('button')].indexOf(document.activeElement);
+  slot.replaceChildren(...(node ? [node] : []));
+  if (index >= 0) slot.querySelectorAll('button')[index]?.focus();
+}
+
+function recordingView(active) {
   let controls = active.controls || {
     paused: false,
     muted: true,
@@ -249,9 +270,15 @@ function renderRecording(active) {
   };
   let confirmDiscard = false;
 
-  const timerPill = pill('rec timer', '');
+  const summary = el('section', 'card');
+  const { row: sourceRow, line: detail } = source(active, kindOf(active));
+  const clock = el('div', 'clock');
+  const time = el('time');
+  clock.append(el('i'), time);
+  summary.append(sourceRow, clock);
   const controlsSlot = el('div');
   const traySlot = el('div');
+  traySlot.hidden = true;
 
   const currentElapsedSec = () => {
     const base = typeof controls.elapsed === 'number' ? controls.elapsed : 0;
@@ -260,101 +287,103 @@ function renderRecording(active) {
   };
 
   const tick = () => {
-    const s = currentElapsedSec();
-    const mm = String(Math.floor(s / 60)).padStart(2, '0');
-    const ss = String(s % 60).padStart(2, '0');
-    const word = controls.paused ? t('Dijeda', 'Paused') : t('Merekam', 'Recording');
-    timerPill.className = `pill timer ${controls.paused ? 'paused' : 'rec'}`;
-    timerPill.lastChild.textContent = `${word} ${mm}:${ss}`;
+    const total = currentElapsedSec();
+    const two = (n) => String(n).padStart(2, '0');
+    const hours = Math.floor(total / 3600);
+    const rest = `${two(Math.floor(total / 60) % 60)}:${two(total % 60)}`;
+    time.textContent = hours ? `${hours}:${rest}` : rest;
+    clock.classList.toggle('paused', !!controls.paused);
+    detail.textContent = controls.paused ? t('Dijeda', 'Paused') : kindOf(active);
   };
 
-  const renderControls = () => {
-    if (confirmDiscard) {
-      const row = el('div', 'discard-row');
-      const ico = el('span', 'discard-ico');
-      ico.append(iconSvg('trash', 13));
-      const msg = el('span', 'discard-msg', t('Buang rekaman ini?', 'Discard this recording?'));
-      const btns = el('div', 'discard-actions');
-      const cancelBtn = el('button', null, t('Batal', 'Cancel'));
-      cancelBtn.addEventListener('click', () => {
-        confirmDiscard = false;
-        renderControls();
-      });
-      const discardBtn = el('button', 'danger', t('Buang', 'Discard'));
-      discardBtn.addEventListener('click', async () => {
-        discardBtn.disabled = true;
-        await sendControl('discard');
-        close();
-      });
-      btns.append(cancelBtn, discardBtn);
-      row.append(ico, msg, btns);
-      controlsSlot.replaceChildren(row);
-      return;
-    }
+  const discardRow = () => {
+    const row = el('div', 'discard');
+    const cancelBtn = el('button', null, t('Batal', 'Cancel'));
+    cancelBtn.addEventListener('click', () => {
+      confirmDiscard = false;
+      renderControls(true);
+    });
+    const discardBtn = el('button', 'danger', t('Buang', 'Discard'));
+    discardBtn.addEventListener('click', async () => {
+      discardBtn.disabled = true;
+      await sendControl('discard');
+      close();
+    });
+    row.append(el('span', null, t('Buang rekaman ini?', 'Discard this recording?')), cancelBtn, discardBtn);
+    return row;
+  };
 
-    const row = el('div', 'rec-controls');
-    row.append(
-      iconBtn('trash', t('Buang rekaman', 'Discard recording'), false, () => {
-        confirmDiscard = true;
-        renderControls();
-      }),
+  const controlsRow = () => {
+    const row = el('div', 'controls');
+    const left = el('div');
+    left.append(
       iconBtn(
         controls.muted ? 'micOff' : 'mic',
         controls.muted ? t('Nyalakan mic', 'Unmute mic') : t('Bisukan mic', 'Mute mic'),
         controls.muted,
         () => sendControl('toggleMute'),
       ),
+      iconBtn('trash', t('Buang rekaman', 'Discard recording'), null, () => {
+        confirmDiscard = true;
+        renderControls(true);
+      }),
+    );
+    const middle = el('div');
+    middle.append(
       iconBtn('flag', t('Tandai momen', 'Mark moment'), controls.markFlash, () => sendControl('mark')),
+      iconBtn(
+        controls.paused ? 'play' : 'pause',
+        controls.paused ? t('Lanjut', 'Resume') : t('Jeda', 'Pause'),
+        null,
+        () => sendControl('togglePause'),
+        { size: 20, cls: 'pause' },
+      ),
     );
     if (controls.canAnnotate) {
-      row.append(
+      middle.append(
         iconBtn('scribble', t('Corat-coret', 'Annotate'), controls.annotating, () => sendControl('toggleAnnotate')),
       );
+    } else {
+      middle.append(el('span', 'balance')); // menjaga jeda tetap di tengah
     }
-
-    const split = el('div', 'split-btn');
-    const pauseBtn = el('button', `split-pause${controls.paused ? ' on' : ''}`);
-    pauseBtn.title = controls.paused ? t('Lanjutkan', 'Resume') : t('Jeda', 'Pause');
-    pauseBtn.setAttribute('aria-label', pauseBtn.title);
-    pauseBtn.append(iconSvg(controls.paused ? 'play' : 'pause', 13));
-    pauseBtn.addEventListener('click', () => sendControl('togglePause'));
-
-    const stopBtn = el('button', 'split-stop');
-    stopBtn.append(iconSvg('stop', 11), document.createTextNode(t('Berhenti & simpan', 'Stop & save')));
+    const right = el('div');
+    const stopBtn = el('button', 'stop');
+    stopBtn.append(iconSvg('stop', 14), document.createTextNode(t('Selesai', 'Finish')));
     stopBtn.addEventListener('click', async () => {
-      stopBtn.disabled = true;
-      pauseBtn.disabled = true;
+      row.querySelectorAll('button').forEach((b) => (b.disabled = true));
       stopBtn.textContent = t('Menyimpan…', 'Saving…');
       await sendControl('stop');
       close();
     });
+    right.append(stopBtn);
+    row.append(left, middle, right);
+    return row;
+  };
 
-    split.append(pauseBtn, stopBtn);
-    row.append(split);
-    controlsSlot.replaceChildren(row);
+  // Animasi masuk hanya saat barisnya berganti jenis, bukan tiap kali satu tombol berubah.
+  const renderControls = (animated) => {
+    const row = confirmDiscard ? discardRow() : controlsRow();
+    if (!animated) row.style.animation = 'none';
+    swap(controlsSlot, row);
   };
 
   const renderTray = () => {
-    if (!controls.canAnnotate || !controls.annotating) {
-      traySlot.replaceChildren();
-      return;
+    const visible = controls.canAnnotate && controls.annotating && !confirmDiscard;
+    if (!visible) {
+      traySlot.hidden = true;
+      return swap(traySlot, null);
     }
-    const tray = el('div', 'annotate-tray');
-    const toolBtn = (tool, iconName, label) => {
-      const b = el('button', `tray-btn${controls.tool === tool ? ' on' : ''}`);
-      b.title = label;
-      b.setAttribute('aria-label', label);
-      b.append(iconSvg(iconName, 13));
-      b.addEventListener('click', () => sendControl('annotateTool', { tool }));
-      return b;
-    };
+    const tray = el('div', 'tools');
+    if (!traySlot.hidden) tray.style.animation = 'none';
+    traySlot.hidden = false;
+    const tool = (id, icon, label) =>
+      iconBtn(icon, label, controls.tool === id, () => sendControl('annotateTool', { tool: id }), { size: 14, cls: '' });
     tray.append(
-      toolBtn('pointer', 'pointer', t('Kursor', 'Pointer')),
-      el('span', 'tray-div'),
-      toolBtn('pen', 'pen', t('Pena', 'Pen')),
-      toolBtn('rect', 'rect', t('Kotak', 'Rectangle')),
-      toolBtn('arrow', 'arrow', t('Panah', 'Arrow')),
-      el('span', 'tray-div'),
+      tool('pointer', 'pointer', t('Kursor', 'Pointer')),
+      tool('pen', 'pen', t('Pena', 'Pen')),
+      tool('rect', 'rect', t('Kotak', 'Rectangle')),
+      tool('arrow', 'arrow', t('Panah', 'Arrow')),
+      el('span', 'line'),
     );
     const colors = [
       ['red', '#ea4335', t('Merah', 'Red')],
@@ -363,72 +392,56 @@ function renderRecording(active) {
       ['yellow', '#fbbc04', t('Kuning', 'Yellow')],
     ];
     for (const [id, hex, label] of colors) {
-      const sw = el('button', `swatch${controls.color === id ? ' on' : ''}`);
-      sw.title = label;
-      sw.setAttribute('aria-label', label);
+      const on = controls.color === id;
+      const swatch = el('button', `swatch${on ? ' on' : ''}`);
+      swatch.title = label;
+      swatch.setAttribute('aria-label', label);
+      swatch.setAttribute('aria-pressed', String(on));
       const dot = el('span');
       dot.style.background = hex;
-      sw.append(dot);
-      sw.addEventListener('click', () => sendControl('annotateColor', { color: id }));
-      tray.append(sw);
+      swatch.append(dot);
+      swatch.addEventListener('click', () => sendControl('annotateColor', { color: id }));
+      tray.append(swatch);
     }
-    const spacer = el('span', 'tray-spacer');
-    const undoBtn = el('button', 'tray-btn');
-    undoBtn.title = t('Urungkan', 'Undo');
-    undoBtn.disabled = !controls.canUndo;
-    undoBtn.append(iconSvg('undo', 12));
-    undoBtn.addEventListener('click', () => sendControl('annotateUndo'));
-
-    const clearBtn = el('button', 'tray-btn');
-    clearBtn.title = t('Hapus semua', 'Clear all');
-    clearBtn.disabled = !controls.hasStrokes;
-    clearBtn.append(iconSvg('clear', 12));
-    clearBtn.addEventListener('click', () => sendControl('annotateClear'));
-
-    const closeBtn = el('button', 'tray-close');
-    closeBtn.title = t('Tutup corat-coret', 'Close annotation');
-    closeBtn.append(iconSvg('close', 10));
-    closeBtn.addEventListener('click', () => sendControl('annotateClose'));
-
-    tray.append(spacer, undoBtn, clearBtn, closeBtn);
-    traySlot.replaceChildren(tray);
+    const action = (icon, label, name, disabled) => {
+      const b = iconBtn(icon, label, null, () => sendControl(name), { size: 14, cls: '' });
+      b.disabled = !!disabled;
+      return b;
+    };
+    tray.append(
+      el('span', 'gap'),
+      action('undo', t('Urungkan', 'Undo'), 'annotateUndo', !controls.canUndo),
+      action('clear', t('Hapus semua', 'Clear all'), 'annotateClear', !controls.hasStrokes),
+      action('close', t('Tutup corat-coret', 'Close annotation'), 'annotateClose'),
+    );
+    swap(traySlot, tray);
   };
 
-  view({
-    wide: true,
-    status: timerPill,
-    title: t('Sedang merekam tab ini', 'Recording this tab'),
-    body: [
-      tabCard(active, active.audioOnly ? t('Suara saja', 'Audio only') : t('Video + suara', 'Video + audio')),
-      controlsSlot,
-      traySlot,
-    ],
-  });
+  show([summary, controlsSlot, traySlot], { wide: true });
 
   onControlUpdate = (next) => {
     if (!next) return;
     controls = next;
     tick();
-    renderControls();
+    renderControls(false);
     renderTray();
   };
 
   tick();
-  renderControls();
+  renderControls(false);
   renderTray();
   timer = setInterval(tick, 500);
 }
 
 function disconnectedView(st, error = st?.error) {
-  view({
-    status: pill('', t('Belum terhubung', 'Not connected')),
+  statusView({
     title: t('Memoir belum terhubung', 'Memoir isn\'t connected'),
-    note: t(
-      'Pastikan aplikasi Memoir sedang berjalan di Mac ini, lalu klik Hubungkan.',
-      'Make sure the Memoir app is running on this Mac, then click Connect.',
-    ),
-    body: error ? [el('div', 'error', explain(error, st?.id))] : [],
-    actions: [{ label: t('Hubungkan', 'Connect'), kind: 'blue', run: connect }],
+    notes: [
+      error
+        ? explain(error, st?.id)
+        : t('Buka aplikasi Memoir di Mac ini, lalu klik Hubungkan.', 'Open the Memoir app on this Mac, then click Connect.'),
+    ],
+    actions: [{ label: t('Hubungkan', 'Connect'), kind: 'primary', run: connect }],
   });
 }
 
@@ -443,23 +456,13 @@ async function confirm(button) {
   busy(button, t('Memulai…', 'Starting…'));
   const res = await ask('confirm');
   if (res?.ok) return close();
-
-  if (res?.needsIconClick) {
-    return view({
-      status: pill('wait', t('Menunggu Anda', 'Waiting for you')),
-      title: t('Klik ikon Memoir sekali lagi', 'Click the Memoir icon once more'),
-      note: t(
-        'Chrome hanya mengizinkan rekam tab dari klik Anda pada ikon Memoir di toolbar. Tutup jendela ini, klik ikonnya, lalu Rekam.',
-        'Chrome only allows tab capture from a direct click on the Memoir toolbar icon. Close this popup, click the icon, then press Record.',
-      ),
-      actions: [{ label: t('Oke', 'OK'), kind: 'blue', run: close }],
-    });
-  }
-
-  view({
-    status: pill('', t('Gagal', 'Failed')),
-    title: t('Gagal merekam', 'Recording failed'),
-    body: [el('div', 'error', res?.error || t('Terjadi kesalahan.', 'Something went wrong.'))],
+  statusView({
+    title: t('Tab ini belum bisa direkam', 'This tab can\'t be recorded yet'),
+    notes: [
+      res?.needsIconClick
+        ? t('Tutup popup ini, lalu klik ikon Memoir di toolbar sekali lagi.', 'Close this popup, then click the Memoir toolbar icon once more.')
+        : res?.error || t('Coba pilih ulang tabnya dari notch Memoir.', 'Try choosing the tab again from the Memoir notch.'),
+    ],
     actions: [{ label: t('Tutup', 'Close'), run: close }],
   });
 }
@@ -468,8 +471,8 @@ async function confirm(button) {
 function explain(error, id) {
   if (/not found/i.test(error)) {
     return t(
-      'Memoir belum terdaftar di Chrome. Jalankan Memoir (./build.sh run), lalu klik Hubungkan lagi.',
-      'Memoir isn\'t registered in Chrome yet. Launch Memoir (./build.sh run), then click Connect again.',
+      'Memoir belum dikenali browser ini. Buka aplikasi Memoir sekali, lalu klik Hubungkan lagi.',
+      'This browser doesn\'t know Memoir yet. Open the Memoir app once, then click Connect again.',
     );
   }
   if (/forbidden/i.test(error)) {
@@ -480,8 +483,8 @@ function explain(error, id) {
   }
   if (/exited|communicating/i.test(error)) {
     return t(
-      `Penghubung Memoir gagal berjalan (${error}). Buka Memoir, lalu di notch klik Hubungkan pada halaman Google Chrome.`,
-      `The Memoir relay failed to run (${error}). Open Memoir, then click Connect on the Google Chrome page in the notch.`,
+      `Penghubung Memoir gagal berjalan (${error}). Buka Memoir, pilih browser ini di notch, lalu klik Hubungkan.`,
+      `The Memoir relay failed to run (${error}). Open Memoir, choose this browser in the notch, then click Connect.`,
     );
   }
   return error;

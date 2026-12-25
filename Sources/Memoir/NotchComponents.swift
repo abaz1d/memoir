@@ -134,7 +134,7 @@ private struct MarqueeTextWidth: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-/// Tombol aksi utama di notch dengan sudut membulat 10 pt dan padding seragam.
+/// Tombol aksi utama di notch berbentuk kapsul dan padding seragam.
 struct NotchActionButton<Label: View>: View {
     var fill: Color
     var compact = false
@@ -147,8 +147,8 @@ struct NotchActionButton<Label: View>: View {
                 .frame(maxWidth: compact ? nil : .infinity)
                 .padding(.vertical, 9)
                 .padding(.horizontal, compact ? 14 : 0)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(fill))
-                .sheen(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Capsule().fill(fill))
+                .sheen(Capsule())
                 .contentShape(Rectangle())
         }
         .buttonStyle(.notch)
@@ -171,7 +171,7 @@ struct SegmentedPill<Option: Hashable & Identifiable>: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(on ? .white : .white.opacity(0.5))
                         .padding(.horizontal, horizontalPadding).padding(.vertical, 4)
-                        .background(RoundedRectangle(cornerRadius: 6)
+                        .background(Capsule()
                             .fill(on ? Color.white.opacity(0.18) : Color.clear))
                         .contentShape(Rectangle())
                 }
@@ -180,7 +180,7 @@ struct SegmentedPill<Option: Hashable & Identifiable>: View {
             }
         }
         .padding(2)
-        .surface(8, fill: 0.06)
+        .background(Capsule().fill(Color.white.opacity(0.09)))
     }
 }
 
@@ -218,7 +218,7 @@ struct TranscriptBadge: View {
         ZStack {
             Circle().stroke(Color.white.opacity(0.18), lineWidth: 2)
             Circle().trim(from: 0, to: CGFloat(min(progress, 1)))
-                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: 12, height: 12)
@@ -348,6 +348,7 @@ private struct RoundedScrollbarOverlay: View {
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
                 .contentShape(Rectangle())
                 .onHover { hovered = $0 }
+                .hoverCursor(.pointer)
                 .gesture(
                     DragGesture(minimumDistance: 0, coordinateSpace: .local)
                         .onChanged { value in
@@ -493,85 +494,5 @@ private final class ScrollProbeView: NSView {
             Task { @MainActor in bridge?.sync() }
         }
         observers.append(obs)
-    }
-}
-
-extension View {
-    /// Mengubah kursor menjadi pointing hand saat melayang di atas area interaktif, termasuk pada panel non-key.
-    func pointingHandCursor(_ active: Bool = true) -> some View {
-        overlay(PointingCursorOverlay(active: active))
-    }
-}
-
-private struct PointingCursorOverlay: NSViewRepresentable {
-    let active: Bool
-    func makeNSView(context: Context) -> PointingCursorView { PointingCursorView(active: active) }
-    func updateNSView(_ view: PointingCursorView, context: Context) { view.setActive(active) }
-}
-
-private final class PointingCursorView: NSView {
-    private var isActive: Bool
-    private var isInside = false
-    private var area: NSTrackingArea?
-
-    init(active: Bool) {
-        self.isActive = active
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    deinit {
-        if isInside { NSCursor.arrow.set() }
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    func setActive(_ active: Bool) {
-        guard isActive != active else { return }
-        isActive = active
-        if isInside {
-            (active ? NSCursor.pointingHand : NSCursor.arrow).set()
-        }
-    }
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil, isInside {
-            isInside = false
-            NSCursor.arrow.set()
-        }
-        super.viewWillMove(toWindow: newWindow)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let area { removeTrackingArea(area) }
-        let next = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(next)
-        area = next
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isInside = true
-        if isActive { NSCursor.pointingHand.set() }
-    }
-
-    override func cursorUpdate(with event: NSEvent) {
-        if isActive {
-            NSCursor.pointingHand.set()
-        } else {
-            super.cursorUpdate(with: event)
-        }
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isInside = false
-        NSCursor.arrow.set()
     }
 }

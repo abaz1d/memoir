@@ -42,45 +42,14 @@ private struct OpenInNewIcon: Shape {
     }
 }
 
-private struct GlassOpenOrb: View {
+/// Tombol di tengah pratinjau. Bentuknya sama dengan tombol utama lain di Memoir: putih dengan ikon hitam.
+private struct OpenSourceButton: View {
     var body: some View {
-        let icon = OpenInNewIcon()
-            .stroke(Color.white,
-                    style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-            .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
-            .frame(width: 21, height: 21)
-            .frame(width: 48, height: 48)
-
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer {
-                icon
-                    .glassEffect(.clear.interactive(), in: .circle)
-            }
-            .materialActiveAppearance(.active)
-            .environment(\.controlActiveState, .key)
-        } else if #available(macOS 15.0, *) {
-            fallbackOrb(icon)
-                .materialActiveAppearance(.active)
-        } else {
-            fallbackOrb(icon)
-        }
-        #else
-        fallbackOrb(icon)
-        #endif
-    }
-
-    private func fallbackOrb(_ icon: some View) -> some View {
-        icon
-            .background(.ultraThinMaterial, in: Circle())
-            .overlay(
-                Circle().strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.12), .white.opacity(0.32)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 1
-                )
-            )
-            .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+        OpenInNewIcon()
+            .stroke(Color.black, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+            .frame(width: 20, height: 20)
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(Color.white))
     }
 }
 
@@ -108,17 +77,16 @@ private struct PipPreviewView: View {
 
 struct NotchView: View {
     @ObservedObject var model: RecorderModel
-    /// File yang sedang dikonfirmasi untuk dihapus dari daftar rekaman.
-    @State var confirmDelete: URL?
     @State var sourceZoom = SourceZoomState()
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State private var confirmDiscard = false
+    @State private var showingRecordingExtras = false
     @State private var previewHovered = false
     @State private var pageHeights: [RecordingMode: CGFloat] = [:]
 
-    private var size: CGSize { model.expanded ? model.expandedSize : model.collapsedSize }
-    private var topRadius: CGFloat { model.expanded ? 12 : 6 }
-    private var bottomRadius: CGFloat { model.expanded ? 22 : 9 }
+    private var size: CGSize { model.expanded ? model.expandedSize : (model.notchHandoff?.size ?? model.collapsedSize) }
+    private var topRadius: CGFloat { model.expanded ? 20 : model.notchHandoff != nil ? CueCardController.topRadius : (model.peekMessage != nil ? 12 : 6) }
+    private var bottomRadius: CGFloat { model.expanded ? 46 : model.notchHandoff.map { $0.bottomRadius } ?? (model.showsAnnotationTools ? 14 : model.peekMessage != nil ? 24 : 9) }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -127,14 +95,14 @@ struct NotchView: View {
                                 topRadius: topRadius,
                                 bottomRadius: bottomRadius,
                                 topInset: model.topInset,
-                                active: model.expanded,
+                                active: model.expanded && model.panelGlow,
                                 markFlash: model.markFlash != nil)
 
             if model.expanded {
                 expandedContent
                     .padding(.top, model.topInset + 6)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 16)
                     .frame(width: size.width, alignment: .top)
                     .fixedSize(horizontal: false, vertical: true)
                     .background(GeometryReader { geo in
@@ -144,26 +112,68 @@ struct NotchView: View {
                     .onPreferenceChange(ExpandedHeightKey.self) { measured in
                         if let measured { model.recordMeasuredHeight(measured.height, for: measured.key) }
                     }
-                    .transition(Motion.panelContent)
+                    .transition(Motion.page)
                 if model.hasNotch {
                     NetworkStatsView(monitor: model.network, notchWidth: model.notchSize.width,
-                                     height: model.topInset)
+                                     height: model.topInset, trailingReserve: NotchTopControls.width(for: model.phase) + 24)
                         .frame(width: size.width)
                         .transition(Motion.panelContent)
                 } else {
-                    NetworkStatsView(monitor: model.network, notchWidth: 24, height: model.topInset)
-                        .padding(.horizontal, 12)
+                    NetworkStatsView(monitor: model.network, notchWidth: 24, height: model.topInset,
+                                     trailingReserve: NotchTopControls.width(for: model.phase) + 24)
                         .frame(width: size.width)
                         .transition(Motion.panelContent)
                 }
+            } else if model.notchHandoff != nil {
+                // Sedang bertukar bentuk dengan contekan: hanya hitam polos.
+                EmptyView()
+            } else if model.showsAnnotationTools {
+                AnnotationNotchTools(model: model)
+                    .frame(width: size.width, height: model.collapsedBarHeight)
+                    .transition(Motion.panelContent)
             } else if model.phase != .idle {
                 collapsedIndicator
-                    .frame(width: size.width, height: size.height)
+                    .frame(width: size.width, height: model.collapsedBarHeight)
+                    .transition(Motion.panelContent)
+            } else if let job = model.collapsedTranscript {
+                collapsedTranscriptIndicator(job)
+                    .frame(width: size.width, height: model.collapsedBarHeight)
                     .transition(Motion.panelContent)
             } else if !model.hasNotch {
                 idleNonNotchCue
-                    .frame(width: size.width, height: size.height)
+                    .frame(width: size.width, height: model.collapsedBarHeight)
                     .transition(Motion.panelContent)
+            }
+
+            if !model.expanded, let peek = model.peekMessage {
+                Text(peek)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 20)
+                    .frame(width: size.width, height: RecorderModel.peekHeight - 6)
+                    .padding(.top, model.collapsedBarHeight)
+                    .transition(.opacity)
+            }
+
+            if model.showsDock, model.showsAnnotationTools {
+                AnnotationTray(annotation: model.annotation)
+                    .padding(.top, size.height + RecorderModel.dockGap)
+                    // Keluar dari balik panel sambil mendorong dock ke bawah.
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .offset(y: -26)).combined(with: .scale(scale: 0.86, anchor: .top)),
+                        removal: .opacity.animation(.easeOut(duration: 0.1))))
+            }
+
+            if model.showsDock {
+                DockBar(model: model)
+                    .padding(.top, size.height + model.annotationTrayExtent + RecorderModel.dockGap)
+                    // Dock muncul sedikit setelah panel mulai membesar, dan hilang lebih dulu.
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .offset(y: -8))
+                            .animation(.easeOut(duration: 0.22).delay(0.12)),
+                        removal: .opacity.animation(.easeOut(duration: 0.1))))
             }
 
             // Klik dua kali di baris notch (dari ping sampai kecepatan internet) saat merekam = tandai momen.
@@ -171,7 +181,15 @@ struct NotchView: View {
             if model.expanded && model.phase == .recording {
                 Color.black.opacity(0.01)
                     .frame(width: size.width, height: max(model.topInset, 24))
-                    .help(L10n.topBarDoubleClickHelp)
+                    .tip(L10n.topBarDoubleClickHelp)
+            }
+
+            // Di atas lapisan klik dua kali, supaya tombolnya tetap menerima klik saat merekam.
+            if model.expanded {
+                NotchTopControls(model: model)
+                    .padding(.trailing, 14)
+                    .frame(width: size.width, height: model.topInset, alignment: .trailing)
+                    .transition(Motion.panelContent)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -179,12 +197,18 @@ struct NotchView: View {
         .environment(\.colorScheme, .dark)
         .animation(Motion.spring, value: model.layoutKey)
         .animation(Motion.spring, value: model.expandedSize.height)
+        .animation(Motion.spring, value: model.collapsedTranscript != nil)
+        .animation(Motion.open, value: model.isNotchHovered)
+        .animation(Motion.open, value: model.peekMessage)
         .animation(Motion.spring, value: model.pickerTab)
         .animation(Motion.spring, value: model.openedApp)
         .animation(Motion.spring, value: model.openedWindow)
         .animation(Motion.spring, value: model.showsPreview)
         .onChange(of: model.phase) {
-            if model.phase != .recording { confirmDiscard = false }
+            if model.phase != .recording {
+                confirmDiscard = false
+                showingRecordingExtras = false
+            }
         }
     }
 
@@ -198,6 +222,21 @@ struct NotchView: View {
         .accessibilityLabel(L10n.notchPanelA11y)
     }
 
+    /// Transkrip berjalan di latar: cincin di kiri notch, persen di kanan.
+    private func collapsedTranscriptIndicator(_ job: TranscriptJob) -> some View {
+        HStack(spacing: 0) {
+            TranscriptBadge(job: job, done: false)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if model.hasNotch { Color.clear.frame(width: model.notchSize.width) }
+            Text(job.percent.map { "\($0)%" } ?? "…")
+                .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, model.hasNotch ? 10 : 12)
+        .accessibilityElement(children: .combine)
+    }
+
     // MARK: - Tertutup (sedang merekam)
 
     private var collapsedIndicator: some View {
@@ -205,7 +244,7 @@ struct NotchView: View {
             HStack(spacing: 6) {
                 if model.showsPreview {
                     pipImage(iconSize: 9)
-                        .frame(width: 36, height: max(model.collapsedSize.height - 6, 14))
+                        .frame(width: 36, height: max(model.collapsedBarHeight - 6, 14))
                 }
                 if model.phase == .saving || model.phase == .waiting {
                     ProgressView().controlSize(.small).scaleEffect(0.6)
@@ -223,8 +262,7 @@ struct NotchView: View {
                     }
                 }
                 if !model.showsPreview && model.phase == .recording {
-                    WaveView(meter: model.meter, active: !model.isPaused)
-                        .frame(width: 38, height: 14)
+                    collapsedTape.frame(width: 38, height: 16)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -237,8 +275,7 @@ struct NotchView: View {
 
             HStack(spacing: 5) {
                 if model.showsPreview {
-                    WaveView(meter: model.meter, active: model.phase == .recording && !model.isPaused)
-                        .frame(width: 24, height: 14)
+                    collapsedTape.frame(width: 28, height: 16)
                 }
                 collapsedStatusLabel
             }
@@ -321,109 +358,50 @@ struct NotchView: View {
             }
             .id(model.phase)
             .transition(Motion.phaseChange)
-            if model.phase == .idle,
-               !model.showingSettings, !model.showingLibrary, !model.showingMirror,
-               model.isAnnotating {
-                AnnotationDropdownTray(annotation: model.annotation)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            if model.phase == .idle || model.message != nil {
-                footer
+            if let notice = model.notice {
+                NoticeCard(model: model, notice: notice)
+                    .id(model.message)
+                    .transition(Motion.tray(from: .bottom))
             }
         }
         .foregroundColor(.white)
     }
 
-    private static let tabFill = Color(white: 0.17)
-    private static let tabFoot: CGFloat = 8
-
+    /// Halaman Online dan Offline berjajar horizontal; pindah lewat dock = isi lama geser keluar, isi baru geser masuk.
     private var idleContent: some View {
         let modes = RecordingMode.allCases
         let current = modes.firstIndex(of: model.mode) ?? 0
-        let last = modes.count - 1
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(Array(modes.enumerated()), id: \.element) { index, mode in
-                    let selected = index == current
-                    Button { model.mode = mode } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: mode.icon).font(.system(size: 11))
-                            Text(mode.title).font(.system(size: 12, weight: .medium))
-                        }
-                        .foregroundColor(selected ? .white : .white.opacity(0.55))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background {
-                            if selected {
-                                BrowserTabShape(foot: Self.tabFoot, top: 9,
-                                                leftFoot: index != 0, rightFoot: index != last)
-                                    .fill(Self.tabFill)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.notch)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-            }
-            pager(current: current, last: last)
-        }
-    }
-
-    /// Isi panel tiap mode berjajar horizontal; ganti tab = isi lama geser keluar, isi baru geser masuk.
-    private func pager(current: Int, last: Int) -> some View {
-        let inset: CGFloat = 12
         let width = model.expandedSize.width - 32
-        let modes = RecordingMode.allCases
-        let height = (pageHeights[model.mode] ?? (model.mode == .tab ? 426 : 62)) + inset * 2
-        let shape = PanelShape(topLeft: current == 0 ? 0 : 12, topRight: current == last ? 0 : 12, bottom: 14)
+        let height = pageHeights[model.mode] ?? (model.mode == .tab ? 360 : 300)
         return ZStack(alignment: .topLeading) {
             ForEach(Array(modes.enumerated()), id: \.element) { index, mode in
                 page(for: mode)
-                    .frame(width: width - inset * 2, alignment: .topLeading)
+                    .frame(width: width, alignment: .topLeading)
                     .fixedSize(horizontal: false, vertical: true)
                     .background(GeometryReader { geo in
                         Color.clear.preference(key: PageHeightKey.self, value: [mode: geo.size.height])
                     })
-                    .padding(inset)
-                    .offset(x: CGFloat(index - current) * width)
+                    .offset(x: CGFloat(index - current) * (width + 32))
                     .allowsHitTesting(index == current)
+                    .hoverCursorsEnabled(index == current)
+                    .accessibilityHidden(index != current)
             }
         }
         .onPreferenceChange(PageHeightKey.self) { pageHeights.merge($0) { $1 } }
         .frame(width: width, height: height, alignment: .topLeading)
-        .background(shape.fill(Self.tabFill))
-        .clipShape(shape)
+        .clipped()
     }
 
+    @ViewBuilder
     private func page(for mode: RecordingMode) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(mode == .tab && model.audioOnly
-                 ? L10n.modeOnlineAudioOnlyHint
-                 : mode.hint)
-                .font(.system(size: 11))
-                .foregroundColor(.white.opacity(0.55))
-
-            if mode == .tab {
+        switch mode {
+        case .tab:
+            VStack(alignment: .leading, spacing: 12) {
                 sourcePicker
-                audioOnlyToggle
-                if model.onlineMic { onlineMicRow }
+                onlineRail
             }
-            if mode == .voiceMemo { micPicker }
-
-            HStack(spacing: 8) {
-                if mode == .tab { onlineMicButton }
-                NotchActionButton(fill: .red) {
-                    model.start()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "record.circle.fill")
-                        Text(L10n.startRecording).font(.system(size: 13, weight: .semibold))
-                    }
-                }
-                .disabled(mode == .tab && model.selectedSource == nil)
-                .opacity(mode == .tab && model.selectedSource == nil ? 0.4 : 1)
-            }
+        case .voiceMemo:
+            offlinePage
         }
     }
 
@@ -435,217 +413,284 @@ struct NotchView: View {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
                 Text(L10n.waitingInBrowser(browser))
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                PanelPill(title: L10n.cancel, height: 30) { model.stop() }
             }
-            VStack(alignment: .leading, spacing: 8) {
-                waitingStep(1) {
-                    HStack(spacing: 5) {
-                        Text(L10n.clickIconPrefix)
-                        Image(systemName: "puzzlepiece.extension")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(.white.opacity(0.9))
-                        Text(L10n.memoirInToolbar(browser))
-                    }
-                }
-                waitingStep(2) { Text(L10n.pressRecordStep) }
+            HStack(spacing: 10) {
+                Circle().fill(Self.beaconPink)
+                    .overlay(Circle().fill(Color.white).frame(width: 6, height: 6))
+                    .frame(width: 18, height: 18)
+                Text(L10n.waitingClickIcon(browser))
+                    .foregroundColor(.white.opacity(0.85))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .font(.system(size: 12))
-            .padding(10)
+            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .surface(9, fill: 0.06)
-            NotchActionButton(fill: Color.white.opacity(0.18)) {
-                model.stop()
-            } label: {
-                Text(L10n.cancel).font(.system(size: 13, weight: .semibold))
-            }
-        }
-        .padding(.top, 4)
-    }
-
-    private func waitingStep<Content: View>(_ number: Int, @ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: 8) {
-            Text("\(number)")
-                .font(.system(size: 10, weight: .bold))
-                .frame(width: 18, height: 18)
-                .background(Circle().fill(Color.white.opacity(0.14)))
-            content().foregroundColor(.white.opacity(0.85))
+            .homeCard()
         }
     }
 
-    private var audioOnlyToggle: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "waveform").font(.system(size: 12)).foregroundColor(.white.opacity(0.75))
-            Text(L10n.audioOnly).font(.system(size: 12, weight: .semibold))
-            Toggle("", isOn: $model.audioOnly)
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .controlSize(.small)
-            Spacer(minLength: 0)
-            // Resolusi file rekaman. Tetap dipertahankan di layout agar tinggi kontainer tidak berubah saat Audio only aktif.
-            SegmentedPill(options: VideoResolution.allCases,
-                          selection: $model.resolution,
-                          horizontalPadding: 7,
-                          title: \.title)
-                .help(L10n.resolutionHelp)
-                .opacity(model.audioOnly ? 0 : 1)
-                .offset(x: model.audioOnly ? 10 : 0)
-                .allowsHitTesting(!model.audioOnly)
-                .accessibilityHidden(model.audioOnly)
-        }
-        .animation(.easeOut(duration: 0.18), value: model.audioOnly)
-        .animation(.easeOut(duration: 0.18), value: model.resolution)
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .surface(9)
-    }
-
-    /// Online: ikutkan mic Anda juga (default mati).
-    private var onlineMicButton: some View {
-        controlIcon(model.onlineMic ? "mic.fill" : "mic.slash", on: model.onlineMic) {
-            model.onlineMic.toggle()
-        }
-        .accessibilityLabel(model.onlineMic ? L10n.onlineMicOnA11y : L10n.onlineMicOffA11y)
-        .help(model.onlineMic ? L10n.onlineMicOnHelp : L10n.onlineMicOffHelp)
-    }
+    /// Sama dengan warna ikon ekstensi selagi menunggu.
+    private static let beaconPink = Color(red: 1, green: 45 / 255, blue: 125 / 255)
 
     private var recordingContent: some View {
-        let label = model.activeLabel
-        return VStack(alignment: .leading, spacing: 12) {
-            // Preview besar di tengah saat notch di-hover. Klik = langsung pindah ke aplikasi/tab yang direkam.
-            if model.showsPreview {
-                let previewBox = pipImage(iconSize: 22)
+        VStack(alignment: .leading, spacing: 8) {
+            if model.mutedSpeech { mutedSpeechBanner }
+            if model.showsPreview && model.previewLarge {
+                recordingPreview
                     .frame(maxWidth: .infinity)
                     .frame(height: previewHeight)
-                if model.canFocusRecordingSource {
-                    Button { model.focusRecordingSource() } label: {
-                        previewBox
-                            .overlay {
-                                if previewHovered {
-                                    GlassOpenOrb()
-                                        .transition(.opacity.combined(with: .scale(scale: 0.86)))
-                                }
-                            }
-                            .animation(.easeOut(duration: 0.16), value: previewHovered)
-                            .contentShape(RoundedRectangle(cornerRadius: 10))
-                    }
-                    .buttonStyle(.notch)
-                    .pointingHandCursor()
-                    .onHover { previewHovered = $0 }
-                    .onDisappear { previewHovered = false }
-                    .accessibilityLabel(L10n.focusSourceHelp)
-                    .help(L10n.focusSourceHelp)
-                } else {
-                    previewBox
-                }
             }
-            if model.mutedSpeech {
-                HStack(spacing: 8) {
-                    Image(systemName: "mic.slash.fill").foregroundColor(.white.opacity(0.85))
-                    Text(L10n.mutedSpeechBanner)
-                        .font(.system(size: 12, weight: .medium))
-                    Spacer(minLength: 0)
-                    Button { model.toggleMute() } label: {
-                        Text(L10n.unmute)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.9)))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.notch)
+            HStack(spacing: 16) {
+                if model.showsPreview && !model.previewLarge {
+                    recordingPreview.frame(width: 196, height: 110)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.1)))
-                .modifier(Pulse(active: true))
-                .transition(.opacity)
+                recordingSummary
             }
-            HStack(spacing: 8) {
-                if model.isPaused {
-                    Image(systemName: "pause.fill").font(.system(size: 11)).foregroundColor(.white.opacity(0.85))
-                } else {
-                    BlinkingDot(color: .red, size: 10)
-                }
-                Text(model.elapsedText)
-                    .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
-                    .fixedSize()
-                // Gelombang memenuhi sisa ruang di antara timer dan label mode.
-                WaveView(meter: model.meter, active: !model.isPaused)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 22)
-                    .padding(.horizontal, 6)
-                Label(label.title, systemImage: label.icon)
-                    .font(.system(size: 11))
-                    .foregroundColor(.white.opacity(0.6))
-                    .fixedSize()
-            }
-            // Kontrol: ikon aksi (buang, mic, tandai, corat-coret) + tombol gabung jeda & selesai.
-            Group {
+            .padding(12)
+            .homeCard()
+
+            TapeView(tape: model.tape, solo: model.activeMode == .voiceMemo,
+                     active: !model.isPaused, markers: model.markers)
+                .frame(height: 62)
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .homeCard()
+
+            // ZStack, bukan Group: Group membagikan .animation ke tiap baris, jadi baris yang baru masuk tidak ikut bergerak.
+            ZStack {
                 if confirmDiscard {
                     discardConfirmRow
+                } else if showingRecordingExtras {
+                    recordingExtrasRow
                 } else {
                     recordingControlsRow
                 }
             }
-            .animation(.easeOut(duration: 0.16), value: confirmDiscard)
-            if model.canAnnotateInRecording && model.isAnnotating {
-                AnnotationDropdownTray(annotation: model.annotation)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            }
+            .frame(height: 48)
+            .padding(.top, 4)
+            .disabled(model.isDiscarding)
+            .animation(.spring(response: 0.36, dampingFraction: 0.8), value: confirmDiscard)
+            .animation(.spring(response: 0.36, dampingFraction: 0.8), value: showingRecordingExtras)
         }
     }
 
-    private var recordingControlsRow: some View {
-        HStack(spacing: 8) {
-            trashButton
-            micButton(compact: true)
-            flagMarkerButton
-            if model.canAnnotateInRecording {
-                AnnotateRecordingButton(model: model, annotation: model.annotation)
+    /// Gambar live sumbernya. Klik = buka yang sedang direkam; tombol sudut = perbesar/kecilkan.
+    private var recordingPreview: some View {
+        let help = model.isRecordingDisplay ? L10n.showRecordedScreen : L10n.showRecordedSource
+        return ZStack(alignment: .bottomTrailing) {
+            Button { model.openRecordingSource() } label: {
+                pipImage(iconSize: 22)
+                    .overlay {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.black.opacity(previewHovered ? 0.38 : 0))
+                            OpenSourceButton()
+                                .scaleEffect(previewHovered ? 1 : 0.6)
+                                .blur(radius: previewHovered ? 0 : 5)
+                                .opacity(previewHovered ? 1 : 0)
+                        }
+                        .allowsHitTesting(false)
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 13))
             }
-            Spacer(minLength: 8)
-            splitPauseFinishButton
+            .buttonStyle(.notch)
+            .disabled(model.phase != .recording)
+            .accessibilityLabel(help)
+            .tip(help)
+            Button {
+                withAnimation(Motion.spring) { model.previewLarge.toggle() }
+            } label: {
+                Image(systemName: model.previewLarge ? "arrow.down.right.and.arrow.up.left"
+                                                     : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 26, height: 26)
+                    .background(Circle().fill(Color.black.opacity(0.72)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.notch)
+            .padding(7)
+            .accessibilityLabel(model.previewLarge ? L10n.previewShrink : L10n.previewEnlarge)
+            .tip(model.previewLarge ? L10n.previewShrink : L10n.previewEnlarge)
         }
-        .disabled(model.isDiscarding)
+        // Di wadahnya, bukan di tombolnya: ikon tidak berkedip saat kursor lewat tombol perbesar.
+        .onHover { previewHovered = $0 }
+        .onDisappear { previewHovered = false }
+        .animation(.spring(response: 0.32, dampingFraction: 0.68), value: previewHovered)
+    }
+
+    private var recordingSummary: some View {
+        let isMemo = model.activeMode == .voiceMemo
+        let source = isMemo ? nil : model.sourceSummary(model.activeSource)
+        let title = isMemo ? L10n.homeOfflineTitle : (source?.title ?? model.activeLabel.title)
+        let kind = isMemo ? L10n.recordingMicCount(model.selectedMicIDs.count)
+            : (model.activeAudioOnly ? L10n.onlineAudioLabel : (source?.kind ?? model.activeLabel.title))
+        let detail = model.isPaused ? L10n.pausedLabel
+            : (model.isMuted && model.activeUsesMic ? L10n.mutedSpeechCollapsed : kind)
+        return VStack(alignment: .leading, spacing: 1) {
+            MarqueeText(text: title, font: .system(size: 13, weight: .semibold), color: .white)
+            Text(detail)
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.62))
+                .lineLimit(1)
+            HStack(spacing: 11) {
+                if model.isPaused {
+                    Circle().fill(Color.white.opacity(0.4)).frame(width: 12, height: 12)
+                } else {
+                    BlinkingDot(color: .red, size: 12)
+                }
+                Text(model.elapsedText)
+                    .font(.system(size: 36, weight: .semibold, design: .rounded).monospacedDigit())
+                    .fixedSize()
+            }
+            .padding(.top, 4)
+        }
+        .padding(.leading, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var mutedSpeechBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "mic.slash.fill").foregroundColor(.white.opacity(0.85))
+            Text(L10n.mutedSpeechBanner)
+                .font(.system(size: 12, weight: .medium))
+            Spacer(minLength: 0)
+            Button { model.toggleMute() } label: {
+                Text(L10n.unmute)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 13)
+                    .frame(height: 28)
+                    .background(Capsule().fill(Color.white))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.notch)
+        }
+        .padding(.leading, 14).padding(.trailing, 7)
+        .frame(height: 42)
+        .background(Capsule().fill(Color.white.opacity(0.12)))
+        .modifier(Pulse(active: true))
+        .transition(.opacity)
+    }
+
+    /// Mic, menu lain, dan alat gambar di kiri; tandai–jeda–contekan di tengah; selesai di kanan.
+    /// Kiri dan kanan sama lebar supaya jeda tepat di tengah. Saat alat gambar melebar, tombol lain bergeser dan meringkas.
+    private var recordingControlsRow: some View {
+        let muted = !model.activeUsesMic || model.isMuted
+        let drawing = model.showsAnnotationTools
+        return HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                PanelPill(title: muted ? "Mute" : "Mic", icon: muted ? "mic.slash.fill" : "mic.fill", on: muted,
+                          compact: drawing) {
+                    model.toggleMute()
+                }
+                .accessibilityLabel(muted ? L10n.unmuteMicA11y : L10n.muteMicA11y)
+                .tip(muted ? L10n.micMutedHelp : L10n.micLiveHelp)
+                // Semua tombol keluar dari letak ⋯: yang di kirinya ke kiri, yang di kanannya ke kanan.
+                .popIn(0, shift: 44)
+                roundButton("ellipsis", label: L10n.moreTools) { showingRecordingExtras = true }
+                    .popIn(0, spin: 120)
+                if model.canAnnotateInRecording { AnnotationInlineButton(model: model).popIn(0) }
+            }
+            .fixedSize()
+            .frame(maxWidth: drawing ? nil : .infinity, alignment: .leading)
+
+            HStack(spacing: 12) {
+                flagMarkerButton
+                Button { model.togglePause() } label: {
+                    Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(.black)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(Color.white))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.notch)
+                .accessibilityLabel(model.isPaused ? L10n.resume : L10n.pause)
+                .tip(model.isPaused ? L10n.resume : L10n.pause)
+                CueCardToggle(large: true)
+            }
+            .fixedSize()
+            .popIn(1)
+
+            Button { model.stop() } label: {
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 3).fill(Color.white).frame(width: 11, height: 11)
+                    if !drawing {
+                        Text(L10n.stopAndSave).font(.system(size: 13, weight: .semibold)).transition(.opacity)
+                    }
+                }
+                .foregroundColor(.white)
+                .padding(.leading, drawing ? 0 : 15).padding(.trailing, drawing ? 0 : 18)
+                .frame(minWidth: 40)
+                .frame(height: 40)
+                .background(Capsule().fill(Color.white.opacity(0.18)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.notch)
+            .fixedSize()
+            .accessibilityLabel(L10n.stopAndSave)
+            .tip(L10n.stopAndSave)
+            .popIn(2)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .animation(Motion.spring, value: drawing)
+        // Kembali dari menu ⋯: mekar dari tempat tombolnya.
+        .transition(Motion.tray(from: UnitPoint(x: 0.21, y: 0.5)))
+    }
+
+    /// Isi tombol ⋯: menggantikan baris kontrol di tempat yang sama.
+    private var recordingExtrasRow: some View {
+        HStack(spacing: 8) {
+            CameraBubblePill().popIn(0)
+            PanelPill(title: L10n.discardAction, icon: "trash") {
+                showingRecordingExtras = false
+                confirmDiscard = true
+            }
+            .accessibilityLabel(L10n.discardRecordingA11y)
+            .tip(L10n.discardRecordingHelp)
+            .popIn(1)
+            Spacer(minLength: 0)
+            roundButton("xmark", label: L10n.closeMore) { showingRecordingExtras = false }
+                .popIn(1, spin: -120)
+        }
+        // Tersedot balik ke letak ⋯ saat ditutup.
+        .transition(Motion.tray(from: UnitPoint(x: 0.21, y: 0.5), pull: 0.45))
     }
 
     private var discardConfirmRow: some View {
         HStack(spacing: 8) {
-            Image(systemName: "trash")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(.red.opacity(0.95))
             Text(L10n.discardRecordingPrompt)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(.white.opacity(0.92))
+                .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Button { confirmDiscard = false } label: {
-                Text(L10n.cancel)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.white.opacity(0.14)))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.notch)
+            PanelPill(title: L10n.cancel) { confirmDiscard = false }
             Button {
                 confirmDiscard = false
                 model.discard()
             } label: {
                 Text(L10n.discardAction)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.white)
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(Color.red))
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 18)
+                    .frame(height: 40)
+                    .background(Capsule().fill(Color.red.opacity(0.75)))
+                    .contentShape(Capsule())
             }
             .buttonStyle(.notch)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.red.opacity(0.14)))
-        .hairline(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .transition(.opacity)
+        .padding(.leading, 6)
+        .transition(Motion.tray(from: .center))
+    }
+
+    private func roundButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        controlIcon(icon, action: action)
+            .accessibilityLabel(label)
+            .tip(label)
     }
 
     private var previewHeight: CGFloat {
@@ -661,9 +706,31 @@ struct NotchView: View {
             model.addMarker()
         } icon: {
             FlagMarkerIcon(size: 16)
+                // Bendera ditancapkan: terangkat, menghujam, lalu bergoyang.
+                .keyframeAnimator(initialValue: FlagPlant(), trigger: model.markers.count) { flag, pose in
+                    flag
+                        .rotationEffect(.degrees(pose.angle), anchor: .bottomLeading)
+                        .scaleEffect(pose.scale)
+                        .offset(y: pose.lift)
+                } keyframes: { _ in
+                    KeyframeTrack(\.lift) {
+                        CubicKeyframe(-9, duration: 0.13)
+                        SpringKeyframe(0, duration: 0.4, spring: .bouncy)
+                    }
+                    KeyframeTrack(\.angle) {
+                        CubicKeyframe(-16, duration: 0.13)
+                        CubicKeyframe(15, duration: 0.15)
+                        CubicKeyframe(-8, duration: 0.14)
+                        SpringKeyframe(0, duration: 0.35, spring: .bouncy)
+                    }
+                    KeyframeTrack(\.scale) {
+                        CubicKeyframe(1.22, duration: 0.13)
+                        SpringKeyframe(1, duration: 0.35, spring: .bouncy)
+                    }
+                }
         }
         .accessibilityLabel(L10n.markMomentA11y)
-        .help(L10n.markMomentHelp)
+        .tip(L10n.markMomentHelp)
     }
 
     private var countdownContent: some View {
@@ -694,48 +761,6 @@ struct NotchView: View {
         .padding(.top, 8)
     }
 
-    private var trashButton: some View {
-        controlIcon("trash") {
-            confirmDiscard = true
-        }
-        .accessibilityLabel(L10n.discardRecordingA11y)
-        .help(L10n.discardRecordingHelp)
-    }
-
-    private var splitPauseFinishButton: some View {
-        HStack(spacing: 0) {
-            Button { model.togglePause() } label: {
-                Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(model.isPaused ? .black : .white)
-                    .frame(width: 42, height: 36)
-                    .background(model.isPaused ? Color.white.opacity(0.92) : Color.white.opacity(0.18))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.notch)
-            .accessibilityLabel(model.isPaused ? L10n.resume : L10n.pause)
-            .help(model.isPaused ? L10n.resume : L10n.pause)
-
-            Button { model.stop() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "stop.fill").font(.system(size: 11))
-                    Text(L10n.stopAndSave).font(.system(size: 13, weight: .semibold))
-                }
-                .foregroundColor(.white)
-                .padding(.horizontal, 14)
-                .frame(height: 36)
-                .background(Color.red)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.notch)
-            .accessibilityLabel(L10n.stopAndSave)
-            .help(L10n.stopAndSave)
-        }
-        .sheen(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .animation(.easeOut(duration: 0.15), value: model.isPaused)
-    }
-
     /// Tombol ikon bulat netral. Saat aktif (jeda, mute, mic ikut) terisi putih.
     private func controlIcon(_ systemName: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         controlCircleButton(on: on, action: action) {
@@ -760,248 +785,20 @@ struct NotchView: View {
         .buttonStyle(.notch)
         .animation(.easeOut(duration: 0.15), value: on)
     }
-
-    private func micButton(compact: Bool) -> some View {
-        let muted = !model.activeUsesMic || model.isMuted
-        return controlIcon(muted ? "mic.slash.fill" : "mic.fill", on: muted) {
-            model.toggleMute()
-        }
-        .accessibilityLabel(muted ? L10n.unmuteMicA11y : L10n.muteMicA11y)
-        .help(muted ? L10n.micMutedHelp : L10n.micLiveHelp)
-    }
-
-    private var footer: some View {
-        HStack(spacing: 8) {
-            if let message = model.message {
-                statusBanner(message)
-            } else {
-                Spacer(minLength: 0)
-            }
-            if model.phase == .idle {
-                let inPanel = model.showingLibrary || model.showingSettings || model.showingMirror
-                Button { model.isPinned.toggle() } label: {
-                    Image(systemName: model.isPinned ? "pin.fill" : "pin")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(model.isPinned ? .black : .white.opacity(0.7))
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(model.isPinned ? Color.white.opacity(0.9) : Color.white.opacity(0.12)))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.notch)
-                .accessibilityLabel(model.isPinned ? L10n.unpinA11y : L10n.pinA11y)
-                .help(model.isPinned ? L10n.pinnedHelp : L10n.pinA11y)
-
-                if !inPanel {
-                    AnnotateFooterButton(model: model, annotation: model.annotation)
-
-                    Button { model.showingMirror = true } label: {
-                        Image(systemName: "person.crop.square")
-                            .font(.system(size: 11, weight: .medium))
-                            .frame(width: 24, height: 24)
-                            .background(Circle().fill(Color.white.opacity(0.12)))
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.notch)
-                    .accessibilityLabel(L10n.mirrorTitle)
-                    .help(L10n.mirrorHelp)
-
-                    Button { model.showingSettings = true } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 11, weight: .medium))
-                            .frame(width: 24, height: 24)
-                            .background(Circle().fill(Color.white.opacity(0.12)))
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.notch)
-                    .accessibilityLabel(L10n.settingsTitle)
-                    .help(L10n.settingsTitle)
-                }
-                // Kembali dari Rekaman/Pengaturan/Cermin lewat tombol ‹ di kiri judul panel.
-                if !inPanel {
-                    Button { model.showingLibrary = true } label: {
-                        Label(L10n.recordingsTitle, systemImage: "list.bullet")
-                            .font(.system(size: 10, weight: .medium))
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(Capsule().fill(Color.white.opacity(0.12)))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.notch)
-                    .fixedSize()
-                }
-            }
-        }
-    }
-
-    private func statusBanner(_ text: String) -> some View {
-        let lower = text.lowercased()
-        let warningTokens = [
-            "gagal", "berhenti", "belum", "izin", "dipakai", "tidak",
-            "failed", "stopped", "not ", "permission", "disabled", "no ",
-            "allow", "cannot", "can't", "cancelled", "canceled", "lost", "empty", "select "
-        ]
-        let isWarning = warningTokens.contains { lower.contains($0) }
-        let icon = isWarning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
-        return HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.system(size: 10))
-                .foregroundColor(.white.opacity(isWarning ? 0.9 : 0.7))
-            MarqueeText(text: text, font: .system(size: 10), color: .white.opacity(0.85))
-            Button { model.message = nil } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.white.opacity(0.55))
-                    .frame(width: 18, height: 18)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.notch)
-            .accessibilityLabel(L10n.dismissBannerA11y)
-        }
-        .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(Capsule().fill(Color.white.opacity(isWarning ? 0.14 : 0.08)))
-    }
 }
 
-private struct AnnotateFooterButton: View {
-    let model: RecorderModel
-    @ObservedObject var annotation: AnnotationModel
-
-    var body: some View {
-        Button { model.toggleAnnotation() } label: {
-            Image(systemName: "scribble.variable")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(annotation.isActive ? .black : .white)
-                .frame(width: 24, height: 24)
-                .background(Circle().fill(annotation.isActive ? Color.white.opacity(0.9) : Color.white.opacity(0.12)))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.notch)
-        .accessibilityLabel(L10n.annotateTitle)
-        .help(L10n.annotateHelp)
-    }
+private struct FlagPlant {
+    var lift: CGFloat = 0
+    var angle: Double = 0
+    var scale: CGFloat = 1
 }
 
-private struct AnnotateRecordingButton: View {
-    let model: RecorderModel
-    @ObservedObject var annotation: AnnotationModel
+private struct CameraBubblePill: View {
+    @ObservedObject private var bubble = CameraBubbleController.shared
 
     var body: some View {
-        Button { model.toggleAnnotation() } label: {
-            Image(systemName: "scribble.variable")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(annotation.isActive ? .black : .white)
-                .frame(width: 36, height: 36)
-                .background(Circle().fill(annotation.isActive ? Color.white.opacity(0.9) : Color.white.opacity(0.14)))
-                .hairline(Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.notch)
-        .animation(.easeOut(duration: 0.15), value: annotation.isActive)
-        .accessibilityLabel(L10n.annotateTitle)
-        .help(L10n.annotateHelp)
-    }
-}
-
-/// Dropdown alat & warna corat-coret yang tampil langsung di dalam card Notch.
-private struct AnnotationDropdownTray: View {
-    @ObservedObject var annotation: AnnotationModel
-
-    var body: some View {
-        HStack(spacing: 6) {
-            toolButton(.pointer, active: annotation.tool == .pointer) {
-                annotation.selectPointer()
-            }
-
-            divider
-
-            ForEach([AnnotationTool.pen, .rect, .arrow]) { item in
-                toolButton(item, active: annotation.tool == item) {
-                    annotation.selectDrawingTool(item)
-                }
-            }
-
-            divider
-
-            ForEach(AnnotationColor.allCases) { swatch in
-                let on = annotation.color == swatch
-                Button { annotation.selectColor(swatch) } label: {
-                    Circle()
-                        .fill(swatch.swiftUIColor)
-                        .frame(width: 14, height: 14)
-                        .overlay(Circle().strokeBorder(.white, lineWidth: on ? 2 : 0))
-                        .frame(width: 22, height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.notch)
-                .accessibilityLabel(swatch.rawValue)
-            }
-
-            Spacer(minLength: 0)
-
-            Button { annotation.undo() } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white.opacity(annotation.canUndo ? 0.85 : 0.3))
-                    .frame(width: 26, height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.08)))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.notch)
-            .disabled(!annotation.canUndo)
-            .accessibilityLabel(L10n.annotateUndo)
-            .help(L10n.annotateUndo)
-
-            Button { annotation.clear() } label: {
-                BroomIcon(size: 13)
-                    .foregroundColor(.white.opacity(annotation.hasStrokes ? 0.85 : 0.3))
-                    .frame(width: 26, height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.08)))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.notch)
-            .disabled(!annotation.hasStrokes)
-            .accessibilityLabel(L10n.annotateClear)
-            .help(L10n.annotateClear)
-
-            Button {
-                withAnimation(Motion.spring) {
-                    annotation.deactivate(clearStrokes: true)
-                }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundColor(.white.opacity(0.75))
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(Color.white.opacity(0.14)))
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.notch)
-            .accessibilityLabel(L10n.annotateClose)
-            .help(L10n.annotateClose)
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .surface(10, fill: 0.08)
-    }
-
-    private func toolButton(_ item: AnnotationTool, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: item.icon)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(active ? .black : .white.opacity(0.85))
-                .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(active ? Color.white.opacity(0.92) : Color.white.opacity(0.08)))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.notch)
-        .accessibilityLabel(item.title)
-        .help(item.title)
-    }
-
-    private var divider: some View {
-        Rectangle()
-            .fill(Color.white.opacity(0.14))
-            .frame(width: 1, height: 16)
-            .padding(.horizontal, 1)
+        PanelPill(title: L10n.bubbleShort, icon: "web.camera", on: bubble.isVisible) { bubble.toggle() }
+            .accessibilityLabel(L10n.bubbleTitle)
+            .tip(L10n.bubbleHelp)
     }
 }

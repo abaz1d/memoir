@@ -37,70 +37,6 @@ struct NotchShape: Shape {
     }
 }
 
-/// Bentuk tab browser: sudut atas membulat, "kaki" cekung di bawah yang menyatu dengan panel.
-struct BrowserTabShape: Shape {
-    var foot: CGFloat = 8
-    var top: CGFloat = 9
-    var leftFoot = true
-    var rightFoot = true
-
-    func path(in r: CGRect) -> Path {
-        let fl = leftFoot ? foot : 0
-        let fr = rightFoot ? foot : 0
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX, y: r.maxY))
-        if leftFoot {
-            p.addArc(center: CGPoint(x: r.minX, y: r.maxY - foot), radius: foot,
-                     startAngle: .degrees(90), endAngle: .degrees(0), clockwise: true)
-        }
-        p.addLine(to: CGPoint(x: r.minX + fl, y: r.minY + top))
-        p.addArc(center: CGPoint(x: r.minX + fl + top, y: r.minY + top), radius: top,
-                 startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
-        p.addLine(to: CGPoint(x: r.maxX - fr - top, y: r.minY))
-        p.addArc(center: CGPoint(x: r.maxX - fr - top, y: r.minY + top), radius: top,
-                 startAngle: .degrees(270), endAngle: .degrees(360), clockwise: false)
-        if rightFoot {
-            p.addLine(to: CGPoint(x: r.maxX - fr, y: r.maxY - foot))
-            p.addArc(center: CGPoint(x: r.maxX, y: r.maxY - foot), radius: foot,
-                     startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true)
-        } else {
-            p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
-        }
-        p.closeSubpath()
-        return p
-    }
-}
-
-/// Panel konten di bawah tab; sudut atas yang bersinggungan dengan tab aktif di ujung dibuat siku.
-struct PanelShape: Shape {
-    var topLeft: CGFloat
-    var topRight: CGFloat
-    var bottom: CGFloat
-
-    func path(in r: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: r.minX + topLeft, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX - topRight, y: r.minY))
-        if topRight > 0 {
-            p.addArc(center: CGPoint(x: r.maxX - topRight, y: r.minY + topRight), radius: topRight,
-                     startAngle: .degrees(270), endAngle: .degrees(360), clockwise: false)
-        }
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - bottom))
-        p.addArc(center: CGPoint(x: r.maxX - bottom, y: r.maxY - bottom), radius: bottom,
-                 startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
-        p.addLine(to: CGPoint(x: r.minX + bottom, y: r.maxY))
-        p.addArc(center: CGPoint(x: r.minX + bottom, y: r.maxY - bottom), radius: bottom,
-                 startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY + topLeft))
-        if topLeft > 0 {
-            p.addArc(center: CGPoint(x: r.minX + topLeft, y: r.minY + topLeft), radius: topLeft,
-                     startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
-        }
-        p.closeSubpath()
-        return p
-    }
-}
-
 /// Checkbox gaya macOS: kotak membulat, terisi biru dengan centang putih saat aktif.
 struct CheckboxMark: View {
     var on: Bool
@@ -317,29 +253,26 @@ struct NotchAuraBackground: View {
                 .fill(Color.black)
                 .frame(width: width, height: height)
 
-            // Umpan balik penanda momen: border gradasi mengikuti sudut rotasi shadow aura agar terasa continuity, tanpa garis di tepi atas kontainer.
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !markFlash || reduceMotion)) { ctx in
-                let now = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
-                let spin = Self.cycleAngle(now, period: 3.6)
-                shape
-                    .stroke(AngularGradient(gradient: Self.outerGradient,
-                                            center: UnitPoint(x: 0.5, y: 0.48),
-                                            angle: .radians(spin)),
-                            lineWidth: 4.5)
-                    .clipShape(shape)
-                    .mask {
-                        // Sisakan ~1.5pt di tepi paling atas agar garis rata bezel tetap bersih, sementara border naik sampai ke tepi atas layar.
-                        VStack(spacing: 0) {
-                            Color.clear.frame(height: 1.5)
-                            LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 2)
-                            Color.white
-                        }
+            // Umpan balik penanda momen: tepi notch menyala, searah dengan komet yang keluar darinya (lihat MarkFlash.swift).
+            // Gradasinya diam dan hanya opasitasnya yang dianimasikan, jadi tidak digambar ulang tiap frame.
+            shape
+                .stroke(LinearGradient(colors: [WaveInk.coral, WaveInk.violet, WaveInk.blue, .white,
+                                                WaveInk.blue, WaveInk.violet, WaveInk.coral],
+                                       startPoint: .leading, endPoint: .trailing),
+                        lineWidth: 5)
+                .clipShape(shape)
+                .mask {
+                    // Sisakan ~1.5pt di tepi paling atas agar garis rata bezel tetap bersih.
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: 1.5)
+                        LinearGradient(colors: [.clear, .white], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 2)
+                        Color.white
                     }
-            }
+                }
             .frame(width: width, height: height)
             .opacity(markFlash ? 1 : 0)
-            .animation(.easeOut(duration: 0.25), value: markFlash)
+            .animation(.easeOut(duration: markFlash ? 0.12 : 0.6), value: markFlash)
         }
         .frame(width: width, height: height, alignment: .top)
         .allowsHitTesting(false)

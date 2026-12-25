@@ -610,12 +610,30 @@ extension RecorderModel {
         return title.isEmpty ? nil : title
     }
 
-    var canFocusRecordingSource: Bool {
-        guard phase == .recording, let source = activeSource else { return false }
-        switch source {
-        case .app, .window, .tab: return true
-        case .display: return false
+    /// Pratinjau diklik: tampilkan yang sedang direkam. Notch ditutup supaya tidak menghalanginya;
+    /// untuk Layar penuh itu saja sudah cukup.
+    func openRecordingSource() {
+        focusRecordingSource()
+        if expanded { onToggleNotch?() }
+    }
+
+    /// Yang direkam adalah layar, bukan aplikasi/jendela/tab.
+    var isRecordingDisplay: Bool {
+        if case .display = activeSource { return true }
+        return false
+    }
+
+    /// Memoir hampir tidak pernah jadi aplikasi aktif, dan sejak macOS 14 `activate()` dari aplikasi yang
+    /// tidak aktif bisa diabaikan. Membukanya lewat NSWorkspace (seperti klik ikon Dock) selalu berhasil,
+    /// termasuk memunculkan jendela yang ter-minimize.
+    private func bringForward(_ app: NSRunningApplication) {
+        guard let url = app.bundleURL else {
+            app.activate()
+            return
         }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: config)
     }
 
     /// Membawa fokus langsung ke aplikasi, jendela, atau tab browser yang sedang direkam.
@@ -626,7 +644,7 @@ extension RecorderModel {
             if let req = tabSession?.requestID {
                 bridge.focusTab(tabID: tabID, requestID: req)
             }
-            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.activate()
+            if let browser = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first { bringForward(browser) }
         case .app(let pid):
             activateAndRestoreApp(pid: pid, windowTitle: nil)
         case .window(let wid):
@@ -642,15 +660,7 @@ extension RecorderModel {
     private func activateAndRestoreApp(pid: pid_t, windowTitle: String?) {
         if let running = NSRunningApplication(processIdentifier: pid) {
             if running.isHidden { running.unhide() }
-            // Bila tidak ada jendela yang tampil di layar (mis. ter-minimize ke Dock),
-            // openApplication bertindak seperti klik ikon Dock dan memunculkan jendelanya tanpa perlu izin Accessibility.
-            if Self.frontWindow(of: pid) == nil, let url = running.bundleURL {
-                let config = NSWorkspace.OpenConfiguration()
-                config.activates = true
-                NSWorkspace.shared.openApplication(at: url, configuration: config)
-            } else {
-                running.activate()
-            }
+            bringForward(running)
         }
         // Tanpa memicu dialog Accessibility: hanya un-minimize & naikkan jendela spesifik jika izin sudah aktif.
         guard AXIsProcessTrusted() else { return }
